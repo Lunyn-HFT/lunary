@@ -8,8 +8,8 @@
 //!
 //! The input to both modes is a sequence of two-byte big-endian lengths and
 //! ITCH bodies. Call [`LowLatency::finish`] at EOF to detect a truncated tail.
-//! Use [`MessageRef::decode`] for a single unframed body. Feed sequencing,
-//! gap recovery and order-book consistency belong to the caller.
+//! Use [`MessageRef::decode`] for a single unframed body. Use [`moldudp64::Session`]
+//! to check downstream UDP datagrams. Feed gap recovery and order-book consistency belong to the caller.
 //!
 //! [Nasdaq TotalView-ITCH 5.0]: https://assets.ctfassets.net/mx0rke14e5yt/5Uz6MGJxbo4wRPou8KveFs/0c3143e52b4e9e586db7d9194c444326/9-14-26_TVITCH_5.0.pdf
 
@@ -17,6 +17,7 @@ mod concurrent;
 pub mod error;
 mod frame;
 pub mod messages;
+pub mod moldudp64;
 mod replay;
 mod stream;
 mod validation;
