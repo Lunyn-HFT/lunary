@@ -1,23 +1,10 @@
-#!/bin/bash
-
-set -e
-
-echo "Running cargo check..."
-cargo check --all-targets --all-features
-
-echo "Running cargo fmt --check..."
+#!/usr/bin/env bash
+set -euo pipefail
 cargo fmt --all --check
-
-echo "Running cargo clippy..."
-cargo clippy --all-targets --all-features -- -D warnings
-
-echo "Running cargo test..."
-cargo test --all-features
-
-echo "Running cargo test with --release..."
-cargo test --all-features --release
-
-echo "Running cargo doc..."
-cargo doc --all-features --no-deps
-
-echo "All checks passed!"
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+for features in '' --no-default-features --all-features; do
+    cargo clippy --locked --all-targets $features -- -D warnings
+    cargo test --locked $features
+done
+cargo test --locked --all-features --release
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
