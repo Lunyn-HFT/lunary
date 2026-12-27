@@ -354,7 +354,9 @@ fn validated_decoders_match_separate_validation_for_every_single_byte_body_chang
                     MessageRef::decode(&frame[2..]).map(|msg| msg.to_owned()),
                     expected
                 );
-                let (records, result) = run_low_latency(&frame, frame.len());
+                let contiguous = run_low_latency(&frame, frame.len());
+                assert_eq!(run_low_latency(&frame, 1), contiguous);
+                let (records, result) = contiguous;
                 match expected {
                     Ok(message) => {
                         assert_eq!(records, [message]);

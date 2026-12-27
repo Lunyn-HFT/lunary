@@ -363,3 +363,40 @@ fn price_limits_apply_at_every_wire_offset() {
         }
     }
 }
+
+#[test]
+fn complete_and_fragmented_inputs_preserve_the_first_prefix_error() {
+    // A complete buffer takes a different path from an incremental header.
+    // Make every declared length fit, even invalid ones.
+    let mut data = [0; 2 + u8::MAX as usize];
+    for len in 0..=u8::MAX {
+        data[1] = len;
+        for kind in 0..=u8::MAX {
+            data[2] = kind;
+            let header = LowLatency::new().push(&data[..3], |_| unreachable!());
+            let mut split = LowLatency::new();
+            let fragmented = data[..3]
+                .chunks(1)
+                .try_for_each(|byte| split.push(byte, |_| unreachable!()));
+            assert_eq!(fragmented, header, "length {len}, type {kind}");
+            if let Err(expected) = header {
+                let mut whole = LowLatency::new();
+                assert_eq!(
+                    whole.push(&data, |_| unreachable!()),
+                    Err(expected),
+                    "length {len}, type {kind}"
+                );
+            }
+        }
+    }
+    // A correct low byte and type must never mask a nonzero high byte.
+    data[1..3].copy_from_slice(&[12, b'S']);
+    data[13] = b'O';
+    for high in 1..=u8::MAX {
+        data[0] = high;
+        let mut parser = LowLatency::new();
+        let err = parser.push(&data, |_| unreachable!()).unwrap_err();
+        assert!(matches!(err.error, ParseError::InvalidHeader { .. }));
+        assert_eq!(err.offset, 0);
+    }
+}

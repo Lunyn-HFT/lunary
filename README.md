@@ -13,6 +13,28 @@ cargo build --release
 ./target/release/itch-bench tests/data/mixed.itch
 ```
 
+## Reading a feed
+
+Both modes expect a two-byte big-endian length before each body. Use `LowLatency::push` for arbitrary chunks and call `finish()` at EOF to catch a partial frame. Callbacks borrow the input when a frame is contiguous. Call `to_owned()` to keep a message. For a single body without a length prefix, use `MessageRef::decode`. Only `decode_raw` skips field validation.
+
+`Replay` reads ahead from finite sources and delivers owned messages in order. Both modes stop at the first error. A parse error gives the byte offset of the failing frame. Earlier callbacks have already run.
+
+## Checking a daily archive
+
+For a regular trading day, stream the decompressed file into the checker. In Bash, `pipefail` also surfaces decompression and gzip checksum failures.
+
+```bash
+set -o pipefail
+cargo build --release --example verify_day
+gzip -dc -- feed.txt.gz | ./target/release/examples/verify_day
+```
+
+The checker requires the six system events in order (`O S Q M E C`), with `O` first and `C` last. It catches a missing close even when the last frame is complete. Missing ordinary messages between events require separate sequence or gap checks.
+
+## Measuring latency
+
+Run `cargo run --release --example latency -- feed.itch 1024` on an uncompressed file. Each sample times one 1,024-byte push (or the final short chunk), including callbacks. The report separates borrowed and owned delivery. Input reads and decompression are outside the timer.
+
 ## License
 
 AGPL-3.0-or-later - GNU Affero General Public License

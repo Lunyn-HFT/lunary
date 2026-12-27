@@ -89,6 +89,7 @@ impl LowLatency {
 
     /// Deliver each validated frame synchronously. Return an error from the
     /// callback to stop. Use `MessageRef::to_owned` to retain an individual record.
+    #[inline]
     pub fn push(
         &mut self,
         data: &[u8],
@@ -96,6 +97,13 @@ impl LowLatency {
     ) -> StreamResult<()> {
         if let Some(err) = &self.failure {
             return Err(err.clone());
+        }
+        // After the type byte, no further check or callback is due until
+        // the entire body arrives. Buffer a short continuation directly.
+        if self.used >= 3 && data.len() < usize::from(self.scratch[1]) + 2 - self.used {
+            self.scratch[self.used..self.used + data.len()].copy_from_slice(data);
+            self.used += data.len();
+            return Ok(());
         }
         let mut guard = PoisonOnUnwind {
             parser: self,
