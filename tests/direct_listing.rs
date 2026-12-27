@@ -1,56 +1,105 @@
 use lunary::*;
 
 #[test]
-fn test_parse_direct_listing_valid() {
-    let mut parser = Parser::new();
-    let mut buf = vec![];
-    buf.extend_from_slice(&35u16.to_be_bytes()); // length
-    buf.push(b'O'); // message type
-    buf.extend_from_slice(&1u16.to_be_bytes()); // stock_locate
-    buf.extend_from_slice(&2u16.to_be_bytes()); // tracking_number
-    let ts: u64 = 3;
-    buf.extend_from_slice(&ts.to_be_bytes()[2..]); // timestamp (6 bytes)
-    buf.extend_from_slice(b"TESTSTOC"); // stock
-    buf.extend_from_slice(&4u32.to_be_bytes()); // reference_price
-    buf.extend_from_slice(&5u32.to_be_bytes()); // indicative_price
-    buf.extend_from_slice(&6u32.to_be_bytes()); // reserve_shares
-    buf.extend_from_slice(&7u32.to_be_bytes()); // reserve_price
-
-    parser.feed_data(&buf).unwrap();
-    let result = parser.parse_next();
-    assert!(result.is_ok());
-    let msg = result.unwrap();
-    assert!(msg.is_some());
-    if let Some(Message::DirectListing(dl)) = msg {
-        assert_eq!(dl.stock_locate, 1);
-        assert_eq!(dl.tracking_number, 2);
-        assert_eq!(dl.timestamp, 3);
-        assert_eq!(dl.stock, *b"TESTSTOC");
-        assert_eq!(dl.reference_price, 4);
-        assert_eq!(dl.indicative_price, 5);
-        assert_eq!(dl.reserve_shares, 6);
-        assert_eq!(dl.reserve_price, 7);
-    } else {
-        panic!("Expected DirectListing message");
+fn direct_listing_wire_layout() {
+    let mut buf = b"\x00\x30O\0\x01\0\x02\0\0\0\0\0\x03TEST    Y".to_vec();
+    for n in [80_000u32, 180_000, 100_000] {
+        buf.extend(n.to_be_bytes());
     }
+    buf.extend(0x0102_0304_0506_0708u64.to_be_bytes());
+    for n in [90_000u32, 110_000] {
+        buf.extend(n.to_be_bytes());
+    }
+    assert_eq!(buf.len(), 50);
+    let expected = DirectListingMessage {
+        stock_locate: 1,
+        tracking_number: 2,
+        timestamp: 3,
+        stock: *b"TEST    ",
+        open_eligibility_status: 'Y',
+        minimum_allowable_price: 80_000,
+        maximum_allowable_price: 180_000,
+        near_execution_price: 100_000,
+        near_execution_time: 0x0102_0304_0506_0708,
+        lower_price_range_collar: 90_000,
+        upper_price_range_collar: 110_000,
+    };
+
+    // Split at byte 49: incomplete at EOF, completes when byte 50 arrives.
+    let mut partial = LowLatency::new();
+    partial.push(&buf[..49], |_| Ok(())).unwrap();
+    assert_eq!(partial.pending_bytes(), 49);
+    assert!(partial.finish().unwrap_err().error.is_truncated());
+
+    let mut live = LowLatency::new();
+    let mut got = Vec::new();
+    live.push(&buf[..49], |m| {
+        got.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    assert!(got.is_empty());
+    live.push(&buf[49..], |m| {
+        got.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    live.finish().unwrap();
+    assert_eq!(got, vec![Message::DirectListing(expected.clone())]);
+
+    let decoded = MessageRef::decode(&buf[2..]).unwrap();
+    assert_eq!(decoded.to_owned(), Message::DirectListing(expected.clone()));
+
+    let mut replayed = Vec::new();
+    replay(buf.as_slice(), |m| {
+        replayed.push(m);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(replayed, vec![Message::DirectListing(expected)]);
+
+    // Declared length 35 (old wrong length) must fail with LengthMismatch { expected: 48 }.
+    buf[1] = 35;
+    let mut bad = LowLatency::new();
+    assert!(matches!(
+        bad.push(&buf[..37], |_| Ok(())),
+        Err(StreamError {
+            offset: 0,
+            error: ParseError::LengthMismatch { expected: 48, .. },
+        })
+    ));
 }
 
 #[test]
-fn test_parse_direct_listing_truncated() {
-    let mut parser = Parser::new();
-    let mut buf = vec![];
-    buf.extend_from_slice(&35u16.to_be_bytes());
-    buf.push(b'O');
-    buf.extend_from_slice(&1u16.to_be_bytes());
-    buf.extend_from_slice(&2u16.to_be_bytes());
-    let ts: u64 = 3;
-    buf.extend_from_slice(&ts.to_be_bytes()[2..]);
-    buf.extend_from_slice(b"TESTSTOC");
-    buf.extend_from_slice(&4u32.to_be_bytes());
-    buf.extend_from_slice(&5u32.to_be_bytes());
-    buf.extend_from_slice(&6u32.to_be_bytes());
-    parser.feed_data(&buf).unwrap();
-    let result = parser.parse_next();
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_none());
+fn operational_halt_wire_layout() {
+    let bytes = b"\0\x15h\0\x01\0\x02\0\0\0\0\0\x03TEST    QH";
+    let MessageRef::OperationalHalt(msg) = MessageRef::decode(&bytes[2..]).unwrap() else {
+        panic!("expected OperationalHalt");
+    };
+    assert_eq!(
+        (
+            msg.stock_str().unwrap(),
+            msg.market_code,
+            msg.operational_halt_action
+        ),
+        ("TEST", 'Q', 'H')
+    );
+
+    let mut live = LowLatency::new();
+    let mut got = Vec::new();
+    live.push(bytes, |m| {
+        got.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    live.finish().unwrap();
+    assert_eq!(got, vec![Message::OperationalHalt(msg.to_owned())]);
+
+    let mut replayed = Vec::new();
+    replay(bytes.as_slice(), |m| {
+        replayed.push(m);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(replayed, got);
 }

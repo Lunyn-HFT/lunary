@@ -1,201 +1,194 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::Config;
-use anyhow;
-use clap::{Arg, Command};
+pub const USAGE: &str = "\
+Validate and time Nasdaq TotalView-ITCH 5.0 file decoding with owned message delivery
 
-#[derive(Clone)]
-pub struct BenchConfig {
-    pub iterations: usize,
-    pub warmup_iterations: usize,
-    pub output_format: OutputFormat,
-    pub validate: bool,
-    pub max_buffer_size: usize,
-}
+Usage: itch-bench [OPTIONS] <file> [mode] [max_size_mb]
 
-#[derive(Clone, Copy, PartialEq)]
+Arguments:
+  <file>         Path to uncompressed ITCH 5.0 file
+  [mode]         low-latency, replay, or all [default: all]
+  [max_size_mb]  Explicit sample limit in MiB (default reads to EOF)
+
+Options:
+  -i, --iterations <N>  Timed iterations (1..=100000) [default: 1]
+  -w, --warmup <N>      Warmup iterations (0..=100000) [default: 0]
+      --json            Create a new results.json
+      --csv             Create a new results.csv
+      --no-validate     Omit the extra ordered comparison in single-mode runs
+  -h, --help            Print help
+  -V, --version         Print version
+";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
     Human,
     Json,
     Csv,
 }
 
-impl Default for BenchConfig {
-    fn default() -> Self {
-        Self {
-            iterations: 1,
-            warmup_iterations: 0,
-            output_format: OutputFormat::Human,
-            validate: true,
-            max_buffer_size: 512 * 1024 * 1024,
+impl OutputFormat {
+    pub fn filename(self) -> Option<&'static str> {
+        match self {
+            Self::Human => None,
+            Self::Json => Some("results.json"),
+            Self::Csv => Some("results.csv"),
         }
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    LowLatency,
+    Replay,
+    All,
+}
+
 pub struct CliArgs {
     pub path: PathBuf,
-    pub mode: String,
-    pub config: BenchConfig,
+    pub mode: Mode,
+    pub iterations: usize,
+    pub warmup_iterations: usize,
+    pub output_format: OutputFormat,
+    pub validate: bool,
+    pub limit: Option<u64>,
 }
 
-pub fn parse_cli_args() -> anyhow::Result<CliArgs> {
-    let matches = Command::new("itch-bench")
-        .version(env!("CARGO_PKG_VERSION"))
-        .about("High-performance ITCH parser for NASDAQ data")
-        .arg(
-            Arg::new("file")
-                .help("Path to the ITCH file to parse")
-                .required(true)
-                .index(1),
-        )
-        .arg(
-            Arg::new("mode")
-                .help("Parsing mode")
-                .long_help(
-                    "Basic Modes:\n\
-                     simple - Basic single-threaded parsing\n\
-                     batch - Batch processing\n\
-                     adaptive - Adaptive batching\n\
-                     parallel - Parallel processing\n\
-                     worksteal - Work-stealing parallel\n\
-                     mmap - Memory-mapped parsing\n\
-                     decode - Message decoding\n\
-                     zerocopy - Zero-copy parsing\n\
-                     spsc - Single-producer single-consumer\n\
-                     simd - SIMD-accelerated parsing\n\
-                     \n\
-                     Advanced Modes:\n\
-                     zerocopy-ref - Zero-copy reference parsing with MessageRef\n\
-                     adaptive-all - Compare all adaptive strategies\n\
-                     worker-stats - Parallel parsing with per-worker stats\n\
-                     simd-validate - SIMD message validation benchmark\n\
-                     latency - Latency distribution analysis\n\
-                     realworld - Real-world simulation benchmark\n\
-                     diagnostics - Full SIMD/cache diagnostics\n\
-                     feature-cmp - Per-feature comparison (zerocopy vs owned, SIMD vs scalar)\n\
-                     fuzzing - Fuzzing and error injection test\n\
-                     all - Run all benchmarks",
-                )
-                .value_parser([
-                    "simple",
-                    "batch",
-                    "adaptive",
-                    "parallel",
-                    "worksteal",
-                    "mmap",
-                    "decode",
-                    "zerocopy",
-                    "spsc",
-                    "simd",
-                    "zerocopy-ref",
-                    "adaptive-all",
-                    "worker-stats",
-                    "simd-validate",
-                    "latency",
-                    "realworld",
-                    "diagnostics",
-                    "feature-cmp",
-                    "fuzzing",
-                    "all",
-                ])
-                .default_value("all")
-                .index(2),
-        )
-        .arg(
-            Arg::new("max_size_mb")
-                .help("Maximum file/buffer size in MB")
-                .value_parser(clap::value_parser!(usize))
-                .default_value("512")
-                .index(3),
-        )
-        .arg(
-            Arg::new("iterations")
-                .help("Run each benchmark N times")
-                .long("iterations")
-                .short('i')
-                .value_parser(clap::value_parser!(usize))
-                .default_value("1"),
-        )
-        .arg(
-            Arg::new("warmup")
-                .help("Run N warmup iterations before measurement")
-                .long("warmup")
-                .short('w')
-                .value_parser(clap::value_parser!(usize))
-                .default_value("0"),
-        )
-        .arg(
-            Arg::new("json")
-                .help("Output results in JSON format")
-                .long("json")
-                .action(clap::ArgAction::SetTrue),
-        )
-        .arg(
-            Arg::new("csv")
-                .help("Output results in CSV format")
-                .long("csv")
-                .action(clap::ArgAction::SetTrue),
-        )
-        .arg(
-            Arg::new("no_validate")
-                .help("Disable validation")
-                .long("no-validate")
-                .action(clap::ArgAction::SetTrue),
-        )
-        .try_get_matches()
-        .map_err(anyhow::Error::from)?;
+pub enum Action {
+    Help,
+    Version,
+    Run(CliArgs),
+}
 
-    let path = PathBuf::from(
-        matches
-            .get_one::<String>("file")
-            .ok_or(anyhow::anyhow!("file argument missing"))?,
-    );
-    let mode = matches
-        .get_one::<String>("mode")
-        .ok_or(anyhow::anyhow!("mode argument missing"))?
-        .clone();
-    let max_size_mb = *matches
-        .get_one::<usize>("max_size_mb")
-        .ok_or(anyhow::anyhow!("max_size_mb argument missing"))?;
-    let iterations = *matches
-        .get_one::<usize>("iterations")
-        .ok_or(anyhow::anyhow!("iterations argument missing"))?;
-    let warmup_iterations = *matches
-        .get_one::<usize>("warmup")
-        .ok_or(anyhow::anyhow!("warmup argument missing"))?;
-    let output_format = if matches.get_flag("json") {
-        OutputFormat::Json
-    } else if matches.get_flag("csv") {
-        OutputFormat::Csv
-    } else {
-        OutputFormat::Human
+pub fn parse_cli_args() -> Result<Action, String> {
+    parse_from(std::env::args_os().skip(1))
+}
+
+fn require_utf8(arg: &OsString, name: &str) -> Result<String, String> {
+    arg.to_str()
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| format!("non-UTF-8 value for {name}"))
+}
+
+pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, String> {
+    let mut positional: Vec<OsString> = Vec::new();
+    let mut iterations: u32 = 1;
+    let mut warmup: u32 = 0;
+    let mut json = false;
+    let mut csv = false;
+    let mut validate = true;
+    let mut end_opts = false;
+
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if !end_opts && let Some(flag) = arg.to_str() {
+            match flag {
+                "-h" | "--help" => return Ok(Action::Help),
+                "-V" | "--version" => return Ok(Action::Version),
+                "--" => {
+                    end_opts = true;
+                    continue;
+                }
+                "-i" | "--iterations" => {
+                    let raw = iter
+                        .next()
+                        .ok_or_else(|| "missing value for --iterations".to_string())?;
+                    let val = require_utf8(&raw, "--iterations")?;
+                    iterations = val
+                        .parse::<u32>()
+                        .map_err(|_| format!("invalid --iterations value: {val}"))?;
+                    if !(1..=100_000).contains(&iterations) {
+                        return Err("iterations must be in 1..=100000".into());
+                    }
+                    continue;
+                }
+                "-w" | "--warmup" => {
+                    let raw = iter
+                        .next()
+                        .ok_or_else(|| "missing value for --warmup".to_string())?;
+                    let val = require_utf8(&raw, "--warmup")?;
+                    warmup = val
+                        .parse::<u32>()
+                        .map_err(|_| format!("invalid --warmup value: {val}"))?;
+                    if warmup > 100_000 {
+                        return Err("warmup must be in 0..=100000".into());
+                    }
+                    continue;
+                }
+                "--json" => {
+                    json = true;
+                    continue;
+                }
+                "--csv" => {
+                    csv = true;
+                    continue;
+                }
+                "--no-validate" => {
+                    validate = false;
+                    continue;
+                }
+                other if other.starts_with('-') => {
+                    return Err(format!("unknown option: {other}"));
+                }
+                _ => {}
+            }
+        }
+        positional.push(arg);
+    }
+
+    if json && csv {
+        return Err("--json and --csv cannot be combined".into());
+    }
+    if positional.is_empty() || positional.len() > 3 {
+        return Err("expected <file> [mode] [max_size_mb]".into());
+    }
+
+    let path = PathBuf::from(&positional[0]);
+    let mode_str = match positional.get(1) {
+        Some(raw) => require_utf8(raw, "mode")?,
+        None => "all".to_string(),
     };
-    let validate = !matches.get_flag("no_validate");
-
-    let lunary_config = Config::from_size_mb(max_size_mb);
-
-    let bench_config = BenchConfig {
-        iterations,
-        warmup_iterations,
-        output_format,
-        validate,
-        max_buffer_size: lunary_config.max_buffer_size,
+    let mode = match mode_str.as_str() {
+        "low-latency" => Mode::LowLatency,
+        "replay" => Mode::Replay,
+        "all" => Mode::All,
+        other => {
+            return Err(format!(
+                "invalid mode '{other}'; expected low-latency, replay, or all"
+            ));
+        }
+    };
+    let limit = match positional.get(2) {
+        Some(raw) => {
+            let val = require_utf8(raw, "max_size_mb")?;
+            let mb = val
+                .parse::<u64>()
+                .map_err(|_| format!("invalid max_size_mb value: {val}"))?;
+            if mb == 0 {
+                return Err("size limit must be positive".into());
+            }
+            Some(
+                mb.checked_mul(1 << 20)
+                    .ok_or_else(|| "size limit overflow".to_string())?,
+            )
+        }
+        None => None,
     };
 
-    Ok(CliArgs {
+    Ok(Action::Run(CliArgs {
         path,
         mode,
-        config: bench_config,
-    })
-}
-
-pub fn print_config_summary(data_len: usize, max_size_mb: usize, mmap_len: usize) {
-    println!("=== Configuration ===");
-    println!("  Max buffer size: {} MB", max_size_mb);
-    println!("  File size: {:.2} MB", mmap_len as f64 / (1024.0 * 1024.0));
-    println!(
-        "  Data loaded: {:.2} MB",
-        data_len as f64 / (1024.0 * 1024.0)
-    );
-    println!();
+        iterations: iterations as usize,
+        warmup_iterations: warmup as usize,
+        output_format: if json {
+            OutputFormat::Json
+        } else if csv {
+            OutputFormat::Csv
+        } else {
+            OutputFormat::Human
+        },
+        validate,
+        limit,
+    }))
 }
