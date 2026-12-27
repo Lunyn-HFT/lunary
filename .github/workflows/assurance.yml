@@ -1,0 +1,48 @@
+name: Extended checks
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check all Rust lockfiles against RustSec
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 'https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz' -o audit.tgz
+          echo 'b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  audit.tgz' | sha256sum -c -
+          tar xzf audit.tgz
+          audit="$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit"
+          cd "$GITHUB_WORKSPACE"
+          for lock in Cargo.lock fuzz/Cargo.lock tools/reference/Cargo.lock; do
+            "$audit" audit --deny warnings --file "$lock"
+          done
+
+  extended-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: nightly
+      - name: Run three 15-minute sanitizer campaigns
+        run: bash tests/fuzz.sh extended
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-reproducers
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
