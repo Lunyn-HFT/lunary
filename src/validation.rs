@@ -24,16 +24,19 @@ fn check(valid: bool, field: &'static str) -> Result<()> {
         Err(ParseError::InvalidField { field })
     }
 }
+#[inline]
 fn text(bytes: &[u8], field: &'static str) -> Result<()> {
     check(
         bytes.first().is_some_and(u8::is_ascii_graphic)
-            && bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' '),
+            && bytes.iter().all(|b| (b' '..=b'~').contains(b)),
         field,
     )
 }
+#[inline]
 fn stock(bytes: &[u8; 8]) -> Result<()> {
     text(bytes, "stock")
 }
+#[inline]
 fn prices(values: &[u32]) -> Result<()> {
     check(values.iter().all(|p| *p <= 2_000_000_000), "price (4)")
 }
@@ -106,13 +109,16 @@ impl MessageRef<'_> {
                 stock(m.stock)?;
                 text(m.mpid, "MPID")?;
                 check(
-                    "YN".contains(m.primary_market_maker),
+                    matches!(m.primary_market_maker, 'Y' | 'N'),
                     "primary market maker",
                 )?;
-                check("NPSRL".contains(m.market_maker_mode), "market maker mode")?;
+                check(
+                    matches!(m.market_maker_mode, 'N' | 'P' | 'S' | 'R' | 'L'),
+                    "market maker mode",
+                )?;
                 // Preserve E (Excused/Withdrawn) from earlier ITCH 5.0 archives.
                 check(
-                    "AEWSD".contains(m.market_participant_state),
+                    matches!(m.market_participant_state, 'A' | 'E' | 'W' | 'S' | 'D'),
                     "market participant state",
                 )
             }
@@ -146,17 +152,17 @@ impl MessageRef<'_> {
             }
             Self::AddOrder(m) => {
                 stock(m.stock)?;
-                check("BS".contains(m.buy_sell_indicator), "side")?;
+                check(matches!(m.buy_sell_indicator, 'B' | 'S'), "side")?;
                 prices(&[m.price])
             }
             Self::AddOrderWithMpid(m) => {
                 stock(m.stock)?;
                 text(m.attribution, "attribution")?;
-                check("BS".contains(m.buy_sell_indicator), "side")?;
+                check(matches!(m.buy_sell_indicator, 'B' | 'S'), "side")?;
                 prices(&[m.price])
             }
             Self::OrderExecutedWithPrice(m) => {
-                check("YN".contains(m.printable), "printable")?;
+                check(matches!(m.printable, 'Y' | 'N'), "printable")?;
                 prices(&[m.execution_price])
             }
             Self::OrderReplace(m) => prices(&[m.price]),

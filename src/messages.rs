@@ -186,18 +186,16 @@ macro_rules! layouts {
                     reason: "empty ITCH body",
                 })?;
                 frame::check_length(kind, body.len())?;
-                Self::decode_checked_body(body)
+                Self::decode_checked_body(body, false)
             }
 
             #[inline(always)]
             pub(crate) fn decode_frame_body(body: &'a [u8]) -> Result<Self> {
-                let msg = Self::decode_checked_body(body)?;
-                msg.validate()?;
-                Ok(msg)
+                Self::decode_checked_body(body, true)
             }
 
             #[inline(always)]
-            fn decode_checked_body(body: &'a [u8]) -> Result<Self> {
+            fn decode_checked_body(body: &'a [u8], validate: bool) -> Result<Self> {
                 let (&kind, rest) = body.split_first().ok_or(ParseError::InvalidHeader {
                     reason: "empty ITCH body",
                 })?;
@@ -211,23 +209,28 @@ macro_rules! layouts {
                 let timestamp =
                     u64::from_be_bytes([0, 0, hdr[4], hdr[5], hdr[6], hdr[7], hdr[8], hdr[9]]);
                 let mut fields = Fields(payload);
-                let decoded = match kind {
-                    $($code if body.len() == $len => Some(Self::$variant($view {
-                        stock_locate,
-                        tracking_number,
-                        timestamp,
-                        $($field: fields.$read().ok_or(ParseError::InvalidHeader {
-                            reason: "incorrect ITCH payload",
-                        })?,)*
-                        _marker: PhantomData,
-                    })),)*
-                    _ => None,
+                const BAD_PAYLOAD: ParseError = ParseError::InvalidHeader {
+                    reason: "incorrect ITCH payload",
                 };
-                match decoded {
-                    Some(msg) if fields.0.is_empty() => Ok(msg),
-                    _ => Err(ParseError::InvalidHeader {
-                        reason: "incorrect ITCH payload",
-                    }),
+                match kind {
+                    $($code if body.len() == $len => {
+                        let msg = Self::$variant($view {
+                            stock_locate,
+                            tracking_number,
+                            timestamp,
+                            $($field: fields.$read().ok_or(BAD_PAYLOAD)?,)*
+                            _marker: PhantomData,
+                        });
+                        if !fields.0.is_empty() {
+                            return Err(BAD_PAYLOAD);
+                        }
+                        // Validate while the variant is known to avoid a second dispatch.
+                        if validate {
+                            msg.validate()?;
+                        }
+                        Ok(msg)
+                    },)*
+                    _ => Err(BAD_PAYLOAD),
                 }
             }
 
