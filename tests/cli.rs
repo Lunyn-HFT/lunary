@@ -1,0 +1,200 @@
+use std::process::{Command, Output};
+
+fn bench(dir: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_itch-bench"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn modes_reject_malformed_empty_and_unknown_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    assert!(bench(path, &["--help"]).status.success());
+    assert!(bench(path, &["--version"]).status.success());
+    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+    for data in [&[][..], &[0, 1, b'S'], &[&event[..], &event[..2]].concat()] {
+        std::fs::write(path.join("feed"), data).unwrap();
+        for mode in ["low-latency", "replay", "all"] {
+            let out = bench(path, &["feed", mode]);
+            assert_eq!(out.status.code(), Some(1), "{mode} {data:?}");
+        }
+    }
+    // Misleading legacy aliases must be rejected explicitly.
+    std::fs::write(path.join("feed"), event).unwrap();
+    for legacy in ["simple", "adaptive", "worksteal", "simd", "spsc", "fuzzing"] {
+        let out = bench(path, &["feed", legacy]);
+        assert_eq!(out.status.code(), Some(1), "legacy alias {legacy}");
+    }
+}
+
+#[test]
+fn one_output_document_per_invocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("feed"), b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O").unwrap();
+    for mode in ["low-latency", "replay", "all"] {
+        let out = bench(path, &["feed", mode, "--json", "-i", "2", "-w", "1"]);
+        assert!(out.status.success(), "{out:?}");
+        let content = std::fs::read(path.join("results.json")).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&content).unwrap();
+        assert_eq!(doc["iterations"], 2);
+        assert_eq!(doc["warmup_iterations"], 1);
+        assert_eq!(doc["results"][0]["messages"], 1);
+        assert!(!bench(path, &["feed", mode, "--json"]).status.success());
+        assert_eq!(std::fs::read(path.join("results.json")).unwrap(), content);
+        std::fs::remove_file(path.join("results.json")).unwrap();
+    }
+    assert!(
+        bench(path, &["feed", "low-latency", "--csv"])
+            .status
+            .success()
+    );
+    let csv = std::fs::read_to_string(path.join("results.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 2);
+    assert!(csv.contains("low-latency,1,"));
+    assert!(!bench(path, &["feed", "all", "-i", "0"]).status.success());
+    assert!(
+        !bench(path, &["feed", "all", "--no-validate"])
+            .status
+            .success()
+    );
+    assert!(
+        !bench(path, &["feed", "all", "--json", "--csv"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn cap_ends_on_a_frame_boundary_but_physical_truncation_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+    let data = event.repeat(75_000);
+    std::fs::write(path.join("feed"), &data).unwrap();
+    let out = bench(path, &["feed", "low-latency", "1"]);
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains(&format!("{} messages", (1 << 20) / event.len()))
+    );
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("Size limit")
+    );
+    std::fs::write(path.join("feed"), &data[..1 << 20]).unwrap();
+    assert!(!bench(path, &["feed", "low-latency", "1"]).status.success());
+    // File extends 1 byte past 1 MiB cap (5 of 14 bytes present), still physically truncated.
+    std::fs::write(path.join("feed"), &data[..(1 << 20) + 1]).unwrap();
+    assert_eq!(
+        bench(path, &["feed", "low-latency", "1"]).status.code(),
+        Some(1)
+    );
+    assert_eq!(bench(path, &["feed", "replay", "1"]).status.code(), Some(1));
+    let mut bad_at_cap = event.repeat((1 << 20) / event.len());
+    bad_at_cap.extend_from_slice(b"\0\rS");
+    bad_at_cap.extend_from_slice(&[0; 12]);
+    std::fs::write(path.join("feed"), &bad_at_cap).unwrap();
+    assert!(!bench(path, &["feed", "low-latency", "1"]).status.success());
+    assert!(!bench(path, &["feed", "replay", "1"]).status.success());
+}
+
+#[test]
+fn structured_output_refuses_to_overwrite_hard_linked_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+    for (flag, name) in [("--json", "results.json"), ("--csv", "results.csv")] {
+        let feed = path.join("feed");
+        let linked = path.join(name);
+        std::fs::write(&feed, event).unwrap();
+        std::fs::hard_link(&feed, &linked).unwrap();
+        let out = bench(path, &["feed", "low-latency", flag]);
+        assert!(!out.status.success(), "expected failure for {flag}");
+        assert_eq!(std::fs::read(&feed).unwrap(), event);
+        std::fs::remove_file(&linked).unwrap();
+    }
+}
+
+#[test]
+fn cli_rejects_invalid_field_values_in_all_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let bad_event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01X";
+    std::fs::write(path.join("feed"), bad_event).unwrap();
+    for mode in ["all", "low-latency", "replay"] {
+        let out = bench(path, &["feed", mode]);
+        assert_eq!(out.status.code(), Some(1), "{mode}");
+    }
+}
+
+#[test]
+fn cli_rejects_non_regular_files_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    // Directory must fail cleanly.
+    let out = bench(path, &[".", "low-latency"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    // Named FIFO without a writer must be rejected before open(2) so it never hangs.
+    #[cfg(unix)]
+    {
+        let fifo = path.join("pipe.itch");
+        let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        let mut child = Command::new(env!("CARGO_BIN_EXE_itch-bench"))
+            .current_dir(path)
+            .args(["pipe.itch", "low-latency"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("itch-bench hung on writerless FIFO");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(1));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_handles_non_utf8_filenames_without_panicking() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let missing = OsStr::from_bytes(b"missing-\xff.itch");
+    let out = Command::new(env!("CARGO_BIN_EXE_itch-bench"))
+        .current_dir(path)
+        .arg(missing)
+        .arg("low-latency")
+        .output()
+        .unwrap();
+    // Must exit cleanly with code 1 (not panic with 101).
+    assert_eq!(out.status.code(), Some(1));
+
+    let valid_name = OsStr::from_bytes(b"valid-\xff.itch");
+    std::fs::write(path.join(valid_name), b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_itch-bench"))
+        .current_dir(path)
+        .arg(valid_name)
+        .arg("low-latency")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

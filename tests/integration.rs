@@ -1,50 +1,41 @@
-mod fixtures;
+use lunary::*;
 
-use lunary::{BatchProcessor, Parser, ZeroCopyParser};
-
-#[test]
-fn test_message_boundary_detection() {
-    let buf = fixtures::create_test_buffer(&[
-        (b'A', &[1, 2, 3, 4, 5]),
-        (b'B', &[10, 20]),
-        (b'C', &[100]),
-    ]);
-
-    let mut boundaries = vec![0usize];
-    let mut pos = 0;
-    while pos + 2 <= buf.len() {
-        let len = u16::from_be_bytes([buf[pos], buf[pos + 1]]) as usize;
-        if pos + 2 + len > buf.len() {
-            break;
-        }
-        pos += 2 + len;
-        boundaries.push(pos);
+fn standard_fixture() -> Vec<u8> {
+    let mut buf = Vec::new();
+    for i in 0..1000u16 {
+        buf.extend_from_slice(&[0, 12, b'S', 0, 0]);
+        buf.extend_from_slice(&i.to_be_bytes());
+        buf.extend_from_slice(&[0, 0, 0, 0, 1, 2, b'O']);
     }
-
-    assert_eq!(boundaries, vec![0, 8, 13, 17]);
+    buf
 }
 
 #[test]
-fn test_parser_count_consistency() {
-    let buf = fixtures::standard_fixture();
+fn test_parser_count_and_order_consistency() {
+    let buf = standard_fixture();
+    let mut ll_msgs = Vec::new();
+    let mut ll = LowLatency::new();
+    ll.push(&buf, |m| {
+        ll_msgs.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    let ll_prog = ll.finish().unwrap();
 
-    let mut expected_count = 0;
-    let mut pos = 0;
-    while pos + 2 <= buf.len() {
-        let len = u16::from_be_bytes([buf[pos], buf[pos + 1]]) as usize;
-        if pos + 2 + len > buf.len() {
-            break;
-        }
-        pos += 2 + len;
-        expected_count += 1;
-    }
+    let mut rp_msgs = Vec::new();
+    let rp_prog = replay(buf.as_slice(), |m| {
+        rp_msgs.push(m);
+        Ok(())
+    })
+    .unwrap();
 
-    assert_eq!(expected_count, 1000);
+    assert_eq!(ll_prog.messages, 1000);
+    assert_eq!(ll_prog, rp_prog);
+    assert_eq!(ll_msgs, rp_msgs);
 }
 
 #[test]
 fn test_invalid_utf8_stock() {
-    let mut parser = Parser::new();
     let mut buf = vec![];
     buf.extend_from_slice(&39u16.to_be_bytes());
     buf.push(b'R');
@@ -58,22 +49,25 @@ fn test_invalid_utf8_stock() {
     buf.push(b'Y');
     buf.push(b'A');
     buf.extend_from_slice(b"NY");
-    buf.push(b' ');
+    buf.push(b'P');
     buf.push(b' ');
     buf.push(b' ');
     buf.push(b' ');
     buf.push(b' ');
     buf.extend_from_slice(&0u32.to_be_bytes());
-    buf.push(b' ');
+    buf.push(b'N');
 
-    parser.feed_data(&buf).unwrap();
-    let result = parser.parse_next();
-    assert!(result.is_ok());
+    let MessageRef::StockDirectory(msg) = MessageRef::decode_raw(&buf[2..]).unwrap() else {
+        panic!("expected StockDirectory");
+    };
+    assert!(msg.stock_str().is_err());
+    assert!(msg.to_owned().stock_str().is_err());
+    assert!(MessageRef::decode(&buf[2..]).is_err());
+    assert!(replay(buf.as_slice(), |_| Ok(())).is_err());
 }
 
 #[test]
 fn test_invalid_utf8_mpid() {
-    let mut parser = Parser::new();
     let mut buf = vec![];
     buf.extend_from_slice(&26u16.to_be_bytes());
     buf.push(b'L');
@@ -81,151 +75,132 @@ fn test_invalid_utf8_mpid() {
     buf.extend_from_slice(&1u16.to_be_bytes());
     buf.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
     buf.extend_from_slice(&[0xFF, 0xFE, 0xFD, 0xFC]);
-    buf.extend_from_slice(&[b'A', b'A', b'A', b'A', 0x20, 0x20, 0x20, 0x20]);
+    buf.extend_from_slice(b"AAAA    ");
     buf.push(b'Y');
-    buf.push(b' ');
-    buf.push(b' ');
+    buf.push(b'N');
+    buf.push(b'A');
 
-    parser.feed_data(&buf).unwrap();
-    let result = parser.parse_next();
-    assert!(result.is_ok());
+    let MessageRef::MarketParticipantPosition(msg) = MessageRef::decode_raw(&buf[2..]).unwrap()
+    else {
+        panic!("expected MarketParticipantPosition");
+    };
+    assert!(msg.mpid_str().is_err());
+    assert!(msg.to_owned().mpid_str().is_err());
+    assert!(MessageRef::decode(&buf[2..]).is_err());
+    assert!(replay(buf.as_slice(), |_| Ok(())).is_err());
 }
 
 #[test]
-fn test_truncated_data_parsing() {
-    let buf = fixtures::standard_fixture();
-    for truncate_pct in [10, 50, 90] {
-        let truncate_at = buf.len() * truncate_pct / 100;
+fn test_truncated_data_returns_error_without_panic() {
+    let buf = standard_fixture();
+    let mut saw_truncated = false;
+    for truncate_at in [
+        buf.len() * 10 / 100,
+        buf.len() * 50 / 100,
+        buf.len() * 90 / 100,
+        buf.len() * 10 / 100 + 1,
+        buf.len() * 50 / 100 + 5,
+        buf.len() * 90 / 100 + 13,
+    ] {
         let truncated = &buf[..truncate_at];
 
-        let result = std::panic::catch_unwind(|| {
-            let mut parser = ZeroCopyParser::new(truncated);
-            parser.count()
+        let mut ll = LowLatency::new();
+        let mut ll_count = 0usize;
+        let ll_res = ll
+            .push(truncated, |_| {
+                ll_count += 1;
+                Ok(())
+            })
+            .and_then(|()| ll.finish());
+
+        let mut rp_count = 0usize;
+        let rp_res = replay(truncated, |_| {
+            rp_count += 1;
+            Ok(())
         });
-        assert!(
-            result.is_ok(),
-            "ZeroCopyParser panicked on {}% truncated data",
-            truncate_pct
-        );
 
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut processor = BatchProcessor::new(1024);
-            processor.process_all(truncated)
-        }));
-        assert!(
-            result.is_ok(),
-            "BatchProcessor panicked on {}% truncated data",
-            truncate_pct
-        );
-    }
-}
-
-#[test]
-fn test_corrupted_message_types() {
-    let mut buf = fixtures::standard_fixture();
-    // Corrupt every 10th message type
-    let mut offset = 0;
-    let mut message_index = 0;
-    while offset + 3 < buf.len() && message_index < 100 {
-        let len = u16::from_be_bytes([buf[offset], buf[offset + 1]]) as usize;
-        if len == 0 || offset + 2 + len > buf.len() {
-            break;
-        }
-        if message_index % 10 == 0 {
-            buf[offset + 2] = 0xFF; // Invalid message type
-        }
-        message_index += 1;
-        offset += 2 + len;
-    }
-
-    let result = std::panic::catch_unwind(|| {
-        let mut parser = ZeroCopyParser::new(&buf);
-        parser.count()
-    });
-    assert!(
-        result.is_ok(),
-        "ZeroCopyParser panicked on corrupted message types"
-    );
-
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut processor = BatchProcessor::new(1024);
-        processor.process_all(&buf)
-    }));
-    assert!(
-        result.is_ok(),
-        "BatchProcessor panicked on corrupted message types"
-    );
-}
-
-#[test]
-fn test_large_buffer_no_data_loss() {
-    use lunary::Config;
-
-    let config = Config::new().with_max_buffer_size(100 * 1024); // 100 KB
-    let mut parser = Parser::with_config(config);
-
-    let mut total_messages = 0;
-    let mut data = vec![];
-
-    for _ in 0..50 {
-        let payload = vec![b'X'; 35];
-        let len = 36u16; // 1 + 35
-        data.extend_from_slice(&len.to_be_bytes());
-        data.push(b'A');
-        data.extend_from_slice(&payload);
-        total_messages += 1;
-    }
-
-    let chunk_size = 10 * 1024;
-    let mut pos = 0;
-    while pos < data.len() {
-        let end = (pos + chunk_size).min(data.len());
-        parser.feed_data(&data[pos..end]).unwrap();
-        pos = end;
-
-        while parser.parse_next().unwrap().is_some() {
-            total_messages -= 1;
-        }
-    }
-
-    while parser.parse_next().unwrap().is_some() {
-        total_messages -= 1;
-    }
-
-    assert_eq!(
-        total_messages, 0,
-        "All messages should be parsed without data loss"
-    );
-}
-
-#[test]
-fn test_skip_invalid_message_type() {
-    let messages = vec![
-        (0xFF, &[][..]),      // invalid
-        (b'S', &[0; 10][..]), // valid
-    ];
-    let buf = fixtures::create_test_buffer(&messages);
-    let mut parser = ZeroCopyParser::new(&buf);
-    let msg = parser.parse_next().unwrap();
-    assert_eq!(msg.msg_type(), b'S');
-    assert_eq!(parser.position(), buf.len());
-    assert!(parser.parse_next().is_none());
-}
-
-#[test]
-fn test_skip_invalid_with_while_loop() {
-    let messages = vec![(0xFF, &[][..]), (b'S', &[0; 10][..]), (b'R', &[1; 5][..])];
-    let buf = fixtures::create_test_buffer(&messages);
-    let mut parser = ZeroCopyParser::new(&buf);
-    let mut count = 0;
-    while let Some(msg) = parser.parse_next() {
-        count += 1;
-        if count == 1 {
-            assert_eq!(msg.msg_type(), b'S');
+        assert_eq!(ll_count, rp_count);
+        assert_eq!(ll_res, rp_res);
+        assert_eq!(ll_count, truncate_at / 14);
+        if truncate_at.is_multiple_of(14) {
+            assert!(ll_res.is_ok());
         } else {
-            panic!("Unexpected extra message with type {}", msg.msg_type());
+            assert!(ll_res.unwrap_err().error.is_truncated());
+            saw_truncated = true;
         }
     }
-    assert_eq!(count, 1);
-    assert_eq!(parser.position(), buf.len());
+    assert!(saw_truncated);
+}
+
+#[test]
+fn test_corrupted_message_types_stop_at_first_error_without_panic() {
+    let mut buf = standard_fixture();
+    // Corrupt the 11th message (index 10, byte offset 140).
+    buf[10 * 14 + 2] = 0xFF;
+
+    let mut ll = LowLatency::new();
+    let mut ll_count = 0usize;
+    let ll_res = ll
+        .push(&buf, |_| {
+            ll_count += 1;
+            Ok(())
+        })
+        .and_then(|()| ll.finish());
+
+    let mut rp_count = 0usize;
+    let rp_res = replay(buf.as_slice(), |_| {
+        rp_count += 1;
+        Ok(())
+    });
+
+    assert_eq!(ll_count, 10);
+    assert_eq!(rp_count, 10);
+    assert_eq!(
+        ll_res,
+        Err(StreamError {
+            offset: 140,
+            error: ParseError::InvalidMessageType(0xFF),
+        })
+    );
+    assert_eq!(rp_res, ll_res);
+}
+
+#[test]
+fn test_odd_chunk_streaming_no_data_loss() {
+    let mut data = Vec::new();
+    for i in 0..50u64 {
+        data.extend_from_slice(&36u16.to_be_bytes());
+        data.push(b'A');
+        data.extend_from_slice(&1u16.to_be_bytes()); // stock_locate
+        data.extend_from_slice(&2u16.to_be_bytes()); // tracking_number
+        data.extend_from_slice(&[0, 0, 0, 0, 0, 1]); // timestamp
+        data.extend_from_slice(&i.to_be_bytes()); // order_reference_number
+        data.push(b'B');
+        data.extend_from_slice(&100u32.to_be_bytes());
+        data.extend_from_slice(b"AAPL    ");
+        data.extend_from_slice(&150_0000u32.to_be_bytes());
+    }
+
+    let mut parser = LowLatency::new();
+    let mut parsed = Vec::new();
+    for chunk in data.chunks(71) {
+        parser
+            .push(chunk, |m| {
+                parsed.push(m.to_owned());
+                Ok(())
+            })
+            .unwrap();
+    }
+    let progress = parser.finish().unwrap();
+    assert_eq!(progress.messages, 50);
+    assert_eq!(progress.bytes, data.len() as u64);
+    assert_eq!(parsed.len(), 50);
+
+    let mut replayed = Vec::new();
+    replay(data.as_slice(), |m| {
+        replayed.push(m);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(replayed, parsed);
 }

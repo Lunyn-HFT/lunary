@@ -37,3 +37,7 @@ Thumbs.db
 # Environment
 .env
 .env.local
+
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/coverage/

@@ -1,93 +1,122 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lunary::{BatchProcessor, ZeroCopyParser};
-#[cfg(feature = "simd")]
-use lunary::validate_message_stream_simd;
+use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, Replay, StreamResult};
+use std::io::{self, Read};
 
-const ITERATION_MULTIPLIER: usize = 4;
-const ITERATION_CAP_MAX: usize = 100_000;
-const SIMD_DIVISOR: usize = 8;
-const SIMD_LIMIT_MAX: usize = 1_000;
+struct FragmentReader<'a> {
+    data: &'a [u8],
+    step: usize,
+    interrupt_every: usize,
+    calls: usize,
+}
 
-fuzz_target!(|data: &[u8]| {
-    let data_start = data.as_ptr() as usize;
-    let data_end = data_start + data.len();
+impl Read for FragmentReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.calls += 1;
+        if self.interrupt_every != 0 && self.calls.is_multiple_of(self.interrupt_every) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "fuzz retry"));
+        }
+        let n = self.data.len().min(buf.len()).min(self.step);
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
 
-    let cap = (data.len().max(1) * ITERATION_MULTIPLIER).min(ITERATION_CAP_MAX);
-    let simd_limit = (data.len().max(1) / SIMD_DIVISOR).min(SIMD_LIMIT_MAX);
+fn parse_low_latency(
+    data: &[u8],
+    chunk: usize,
+    stop_at: Option<usize>,
+) -> (Vec<Message>, StreamResult<Progress>) {
+    let mut parser = LowLatency::new();
+    let mut records = Vec::new();
+    let result = if data.is_empty() {
+        parser.push(data, |_| Ok(())).and_then(|()| parser.finish())
+    } else {
+        data.chunks(chunk)
+            .try_for_each(|part| {
+                parser.push(part, |m| {
+                    if stop_at == Some(records.len()) {
+                        return Err(ParseError::InvalidArgument("fuzz cancel".into()));
+                    }
+                    records.push(m.to_owned());
+                    Ok(())
+                })
+            })
+            .and_then(|()| parser.finish())
+    };
+    (records, result)
+}
 
-    {
-        let mut parser = ZeroCopyParser::new(data);
-        let mut prev_pos = parser.position();
-        let mut iterations = 0usize;
-        loop {
-            if iterations > cap {
-                panic!("zero_copy_parser: iteration cap exceeded");
+fuzz_target!(|raw: &[u8]| {
+    let (&selector, data) = raw.split_first().unwrap_or((&0, &[]));
+    let chunk_a = 1 + usize::from(selector & 0x3F);
+    let chunk_b = 1 + data.len() % 53;
+
+    // 1. LowLatency must be invariant across contiguous and fragmented delivery.
+    let (records, result) = parse_low_latency(data, data.len().max(1), None);
+    assert_eq!(
+        parse_low_latency(data, 1, None),
+        (records.clone(), result.clone())
+    );
+    assert_eq!(
+        parse_low_latency(data, chunk_a, None),
+        (records.clone(), result.clone())
+    );
+    assert_eq!(
+        parse_low_latency(data, chunk_b, None),
+        (records.clone(), result.clone())
+    );
+
+    // 2. Verify delivered prefix offsets and independent MessageRef::decode parity.
+    let delivered_bytes: u64 = records.iter().map(|m| m.frame_len() as u64).sum();
+    match &result {
+        Ok(progress) => {
+            assert_eq!(progress.messages, records.len() as u64);
+            assert_eq!(progress.bytes, delivered_bytes);
+            assert_eq!(progress.bytes, data.len() as u64);
+            let mut off = 0usize;
+            for expected in &records {
+                let len = u16::from_be_bytes([data[off], data[off + 1]]) as usize;
+                let decoded = MessageRef::decode(&data[off + 2..off + 2 + len]).unwrap();
+                assert_eq!(&decoded.to_owned(), expected);
+                off += len + 2;
             }
-            iterations += 1;
-            match parser.parse_next() {
-                Some(msg) => {
-                    let curr_pos = parser.position();
-                    if curr_pos < prev_pos {
-                        panic!("zero_copy_parser: position decreased");
-                    }
-                    if curr_pos > data.len() {
-                        panic!("zero_copy_parser: position exceeded input length");
-                    }
-                    if curr_pos == prev_pos {
-                        panic!("zero_copy_parser: no forward progress");
-                    }
-
-                    let payload = msg.payload();
-                    let p_start = payload.as_ptr() as usize;
-                    let p_end = p_start.checked_add(payload.len()).expect("payload pointer overflow");
-                    if p_start < data_start || p_end > data_end {
-                        panic!("zero_copy_parser: payload outside original input");
-                    }
-
-                    let _ = msg.stock_locate();
-                    let _ = msg.tracking_number();
-                    let _ = msg.timestamp();
-
-                    prev_pos = curr_pos;
-                }
-                None => break,
-            }
+            assert_eq!(off, data.len());
+        }
+        Err(err) => {
+            assert_eq!(err.offset, delivered_bytes);
         }
     }
 
-    #[cfg(feature = "simd")]
-    {
-        let validation = validate_message_stream_simd(data, simd_limit);
-        if validation.is_valid() {
-            let mut bp = BatchProcessor::new(1024);
-            let res = bp.process_all(data);
-            match res {
-                Ok(msgs) => {
-                    let mut zp = ZeroCopyParser::new(data);
-                    let mut count = 0usize;
-                    while zp.parse_next().is_some() {
-                        count += 1;
-                        if count > cap {
-                            break;
-                        }
-                    }
-                    if count != msgs.len() {
-                        panic!(
-                            "parser mismatch: zero_copy_count={} batch_count={}"
-                            , count, msgs.len()
-                        );
-                    }
-                }
-                Err(e) => panic!("simd indicated valid but BatchProcessor returned Err: {:?}", e),
-            }
-        }
-    }
+    // 3. Differential check against Replay (arbitrary workers, short reads, EINTR).
+    let workers = 1 + usize::from((selector >> 6) % 3);
+    let reader = FragmentReader {
+        data,
+        step: chunk_a,
+        interrupt_every: if selector & 1 == 0 { 0 } else { 5 },
+        calls: 0,
+    };
+    let mut replayed = Vec::new();
+    let replay_res = Replay::new(workers).unwrap().run(reader, |m| {
+        replayed.push(m);
+        Ok(())
+    });
+    assert_eq!((replayed, replay_res), (records.clone(), result.clone()));
 
-    #[cfg(not(feature = "simd"))]
-    {
-        let mut bp = BatchProcessor::new(1024);
-        let _ = bp.process_all(data);
+    // 4. Differential early callback cancellation when at least one record exists.
+    if !records.is_empty() {
+        let stop_at = usize::from(selector) % records.len();
+        let ll_cancel = parse_low_latency(data, chunk_a, Some(stop_at));
+        let mut rp_records = Vec::new();
+        let rp_cancel = Replay::new(workers).unwrap().run(data, |m| {
+            if rp_records.len() == stop_at {
+                return Err(ParseError::InvalidArgument("fuzz cancel".into()));
+            }
+            rp_records.push(m);
+            Ok(())
+        });
+        assert_eq!((rp_records, rp_cancel), ll_cancel);
     }
 });
