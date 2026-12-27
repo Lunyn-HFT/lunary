@@ -20,8 +20,8 @@ struct Samples {
 }
 
 impl Samples {
-    fn percentile(&self, permille: u64) -> String {
-        let mut rank = (u128::from(self.pushes) * u128::from(permille)).div_ceil(1000);
+    fn percentile(&self, basis_points: u64) -> String {
+        let mut rank = (u128::from(self.pushes) * u128::from(basis_points)).div_ceil(10_000);
         for (ns, &count) in self.bins[..OVERFLOW].iter().enumerate() {
             if rank <= u128::from(count) {
                 return format!("{ns}ns");
@@ -33,13 +33,14 @@ impl Samples {
 
     fn report(&self, label: &str, chunk: usize, progress: Progress) {
         println!(
-            "{label} whole push (chunk={chunk} bytes) n={} messages={} p50={} p95={} p99={} p99.9={} max={}ns",
+            "{label} whole push (chunk={chunk} bytes) n={} messages={} p50={} p95={} p99={} p99.9={} p99.99={} max={}ns",
             self.pushes,
             progress.messages,
-            self.percentile(500),
-            self.percentile(950),
-            self.percentile(990),
-            self.percentile(999),
+            self.percentile(5_000),
+            self.percentile(9_500),
+            self.percentile(9_900),
+            self.percentile(9_990),
+            self.percentile(9_999),
             self.max_ns
         );
     }
@@ -130,6 +131,20 @@ mod tests {
             assert_eq!(samples.bins.iter().sum::<u64>(), samples.pushes);
             assert_eq!(progress.messages, 2);
         }
+    }
+
+    #[test]
+    fn tail_percentiles_use_nearest_rank() {
+        let mut samples = Samples {
+            bins: vec![0; OVERFLOW + 1],
+            pushes: 10_000,
+            max_ns: 300,
+        };
+        samples.bins[100] = 9_990;
+        samples.bins[200] = 9;
+        samples.bins[300] = 1;
+        assert_eq!(samples.percentile(9_990), "100ns");
+        assert_eq!(samples.percentile(9_999), "200ns");
     }
 
     #[test]

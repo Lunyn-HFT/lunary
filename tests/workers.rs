@@ -110,3 +110,38 @@ fn callback_panic_in_replay_unwinds_and_joins_workers_cleanly() {
     });
     assert!(caught.is_err());
 }
+
+#[test]
+fn oversized_read_counts_cannot_expose_unwritten_bytes_or_hide_earlier_errors() {
+    struct Overreport(usize);
+    impl Read for Overreport {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            Ok(buf.len().saturating_add(self.0))
+        }
+    }
+
+    for extra in [1, usize::MAX] {
+        // The final partial frame counts toward the reader offset, not delivery.
+        let data = [event(1), event(2)[..7].to_vec()].concat();
+        let mut seen = Vec::new();
+        let err = replay(data.as_slice().chain(Overreport(extra)), |m| {
+            seen.push(m);
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(ids(seen), [1]);
+        assert_eq!(err.offset, 21);
+        assert!(matches!(err.error, ParseError::Io(_)));
+
+        let mut bad = event(1);
+        bad[13] = b'?';
+        let err = replay(bad.as_slice().chain(Overreport(extra)), |_| unreachable!()).unwrap_err();
+        assert_eq!(err.offset, 0);
+        assert_eq!(
+            err.error,
+            ParseError::InvalidField {
+                field: "event code"
+            }
+        );
+    }
+}

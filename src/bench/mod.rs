@@ -1,5 +1,5 @@
 //! File open, reads, decoding, owned delivery and worker joins are timed.
-//! Exact ordered comparison runs in a separate, bounded pass.
+//! A separate, bounded pass verifies order and compares fields against wire offsets.
 pub mod config;
 mod driver;
 #[cfg(test)]

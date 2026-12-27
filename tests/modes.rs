@@ -339,6 +339,41 @@ fn low_latency_borrows_contiguous_frames_without_copying() {
 }
 
 #[test]
+fn validated_decoders_match_separate_validation_for_every_single_byte_body_change() {
+    for (mut frame, _) in independent_vectors() {
+        // Keep the file length intact and try every value at each body offset.
+        for pos in 2..frame.len() {
+            let original = frame[pos];
+            for value in 0..=u8::MAX {
+                frame[pos] = value;
+                let expected = MessageRef::decode_raw(&frame[2..]).and_then(|msg| {
+                    msg.validate()?;
+                    Ok(msg.to_owned())
+                });
+                assert_eq!(
+                    MessageRef::decode(&frame[2..]).map(|msg| msg.to_owned()),
+                    expected
+                );
+                let contiguous = run_low_latency(&frame, frame.len());
+                assert_eq!(run_low_latency(&frame, 1), contiguous);
+                let (records, result) = contiguous;
+                match expected {
+                    Ok(message) => {
+                        assert_eq!(records, [message]);
+                        assert_eq!(result.unwrap().bytes, frame.len() as u64);
+                    }
+                    Err(error) => {
+                        assert!(records.is_empty());
+                        assert_eq!(result, Err(StreamError { offset: 0, error }));
+                    }
+                }
+            }
+            frame[pos] = original;
+        }
+    }
+}
+
+#[test]
 fn sept_2026_field_policy_matches_in_both_modes() {
     let get = |kind| {
         independent_vectors()

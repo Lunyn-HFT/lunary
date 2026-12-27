@@ -1,6 +1,7 @@
 //! Two-byte big-endian length followed by the ITCH body, starting at its type.
 use crate::{ParseError, Result, expected_length, messages::possible_length};
 
+#[inline]
 pub(crate) fn check_length(kind: u8, declared: usize) -> Result<()> {
     let expected = expected_length(kind).ok_or(ParseError::InvalidMessageType(kind))?;
     if expected != declared {
@@ -38,6 +39,19 @@ pub(crate) fn size(data: &[u8]) -> Result<usize> {
 
 #[inline]
 pub(crate) fn first(data: &[u8]) -> Result<&[u8]> {
+    // An exact type/length match also proves that this length is possible.
+    // Leave incomplete frames and first-error precedence to size().
+    if let [0, len, kind, ..] = data {
+        let n = usize::from(*len);
+        if expected_length(*kind) == Some(n) && data.len() >= n + 2 {
+            return Ok(&data[2..n + 2]);
+        }
+    }
+    first_slow(data)
+}
+
+#[cold]
+fn first_slow(data: &[u8]) -> Result<&[u8]> {
     let expected = size(data)?;
     data.get(2..expected).ok_or(ParseError::TruncatedMessage {
         expected,

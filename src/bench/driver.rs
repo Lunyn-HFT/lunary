@@ -1,5 +1,9 @@
 //! Shared by itch-bench and the benchmark examples.
 #![allow(dead_code)]
+
+#[path = "wire.rs"]
+pub(super) mod wire;
+
 use lunary::{
     LowLatency, Message, MessageRef, ParseError, Progress, Replay, StreamError, StreamResult,
 };
@@ -93,7 +97,7 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
                 reason: "invalid reference length",
             })?;
     expected.read_exact(body)?;
-    if MessageRef::decode(body)?.to_owned() != actual {
+    if MessageRef::decode(body)?.to_owned() != actual || !wire::matches(&actual, body) {
         return Err(ParseError::StateError {
             reason: "content or order differs",
         });

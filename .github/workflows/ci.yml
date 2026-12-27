@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [ main, dev ]
+    branches: [ main ]
   pull_request:
     branches: [ main, dev ]
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -34,6 +37,7 @@ jobs:
           components: miri, rust-src
       - run: cargo miri test --locked --release --test safety
       - run: cargo miri test --locked --lib
+      - run: cargo miri test --locked --test moldudp64
 
   fuzz-smoke:
     runs-on: ubuntu-latest
@@ -42,25 +46,46 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: nightly
-      - name: Build and run differential ASan fuzz smoke test
-        env:
-          RUSTFLAGS: "-Zsanitizer=address -Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=3 -Cllvm-args=-sanitizer-coverage-inline-8bit-counters -Cllvm-args=-sanitizer-coverage-pc-table -Cllvm-args=-sanitizer-coverage-trace-compares"
+      - name: Fuzz ITCH and MoldUDP64 with AddressSanitizer
+        run: bash tests/fuzz.sh smoke
+
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - name: Check reference tool and compare all message types
         run: |
-          cargo +nightly build --manifest-path fuzz/Cargo.toml --locked --release --target x86_64-unknown-linux-gnu
-          mkdir -p /tmp/fuzz-seeds /tmp/fuzz-multiblock
-          python3 -c '
-          from pathlib import Path
-          b = Path("tests/data/mixed.itch").read_bytes()
-          Path("/tmp/fuzz-seeds/mixed").write_bytes(b"\x00" + b)
-          off = 0
-          while off < len(b):
-              size = 2 + int.from_bytes(b[off:off+2], "big")
-              Path(f"/tmp/fuzz-seeds/type_{b[off+2]}").write_bytes(b"\x01" + b[off:off+size])
-              off += size
-          # 4 replay blocks (~199 KiB): 1-worker seed (2 slots) guarantees slot reuse;
-          # 3-worker seed exercises concurrent multi-block ordering.
-          Path("/tmp/fuzz-multiblock/one_worker_reuse").write_bytes(b"\x00" + b * 270)
-          Path("/tmp/fuzz-multiblock/three_workers").write_bytes(b"\x80" + b * 270)
-          '
-          ./fuzz/target/x86_64-unknown-linux-gnu/release/parse_itch -runs=10000 -seed=276 -max_len=2048 /tmp/fuzz-seeds
-          ./fuzz/target/x86_64-unknown-linux-gnu/release/parse_itch -runs=500 -seed=276 -max_len=262144 /tmp/fuzz-multiblock
+          cargo fmt --manifest-path tools/reference/Cargo.toml --check
+          cargo clippy --locked --manifest-path tools/reference/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path tools/reference/Cargo.toml
+          bash tools/reference/check.sh tests/data/mixed.itch
+
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+      - name: Compare against PR base or previous main
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash tools/perf/ci.sh "$BASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parser-timings
+          path: |
+            target/perf/timings.json
+            target/perf/compiler.txt
+            target/perf/baseline.txt
+            target/perf/binaries.txt
+            target/perf/cpu.txt

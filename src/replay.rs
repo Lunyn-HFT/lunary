@@ -99,7 +99,18 @@ impl Replay {
             // Accumulate short reads into one bounded block while checking
             // framing incrementally so invalid headers fail on the first bad read.
             while filled < BLOCK {
-                match reader.read(&mut input[filled..used + BLOCK]) {
+                let buf = &mut input[filled..used + BLOCK];
+                match reader.read(buf) {
+                    // A buggy Read implementation must never let unused slot bytes
+                    // reach the decoder. Drain earlier frames before reporting I/O.
+                    Ok(n) if n > buf.len() => {
+                        failure = Some(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "reader returned more bytes than requested",
+                        ));
+                        eof = true;
+                        break;
+                    }
                     Ok(0) => {
                         eof = true;
                         break;
