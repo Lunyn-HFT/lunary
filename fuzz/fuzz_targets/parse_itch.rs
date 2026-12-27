@@ -1,5 +1,8 @@
 #![no_main]
 
+#[path = "../../src/bench/wire.rs"]
+mod wire;
+
 use libfuzzer_sys::fuzz_target;
 use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, Replay, StreamResult};
 use std::io::{self, Read};
@@ -69,24 +72,40 @@ fuzz_target!(|raw: &[u8]| {
         (records.clone(), result.clone())
     );
 
-    // 2. Verify delivered prefix offsets and independent MessageRef::decode parity.
-    let delivered_bytes: u64 = records.iter().map(|m| m.frame_len() as u64).sum();
+    // 2. Check every delivered body, including the prefix before an error.
+    // Keep field validation separate from the fused streaming decoder here.
+    let mut off = 0;
+    for expected in &records {
+        let len = u16::from_be_bytes([data[off], data[off + 1]]) as usize;
+        let body = &data[off + 2..off + 2 + len];
+        let raw = MessageRef::decode_raw(body).unwrap();
+        raw.validate().unwrap();
+        assert_eq!(MessageRef::decode(body).unwrap(), raw);
+        assert_eq!(&raw.to_owned(), expected);
+        assert!(wire::matches(expected, body));
+        assert_eq!(expected.frame_len(), len + 2);
+        off += len + 2;
+    }
     match &result {
         Ok(progress) => {
             assert_eq!(progress.messages, records.len() as u64);
-            assert_eq!(progress.bytes, delivered_bytes);
-            assert_eq!(progress.bytes, data.len() as u64);
-            let mut off = 0usize;
-            for expected in &records {
-                let len = u16::from_be_bytes([data[off], data[off + 1]]) as usize;
-                let decoded = MessageRef::decode(&data[off + 2..off + 2 + len]).unwrap();
-                assert_eq!(&decoded.to_owned(), expected);
-                off += len + 2;
-            }
+            assert_eq!(progress.bytes, off as u64);
             assert_eq!(off, data.len());
         }
         Err(err) => {
-            assert_eq!(err.offset, delivered_bytes);
+            assert_eq!(err.offset, off as u64);
+            // A complete, correctly framed body must fail the same field check.
+            if let [0, len, kind, ..] = &data[off..] {
+                let len = usize::from(*len);
+                if lunary::expected_length(*kind) == Some(len)
+                    && let Some(body) = data.get(off + 2..off + 2 + len)
+                {
+                    let raw = MessageRef::decode_raw(body).unwrap();
+                    assert!(wire::matches(&raw.to_owned(), body));
+                    assert_eq!(raw.validate().unwrap_err(), err.error);
+                    assert_eq!(MessageRef::decode(body).unwrap_err(), err.error);
+                }
+            }
         }
     }
 

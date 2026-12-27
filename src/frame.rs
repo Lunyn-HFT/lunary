@@ -1,6 +1,7 @@
 //! Two-byte big-endian length followed by the ITCH body, starting at its type.
 use crate::{ParseError, Result, expected_length, messages::possible_length};
 
+#[inline]
 pub(crate) fn check_length(kind: u8, declared: usize) -> Result<()> {
     let expected = expected_length(kind).ok_or(ParseError::InvalidMessageType(kind))?;
     if expected != declared {

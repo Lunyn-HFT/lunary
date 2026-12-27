@@ -84,3 +84,31 @@ fn digest_validated_fails_on_first_chunk_for_malformed_file() {
     let mut pos_file = check_pos;
     assert_eq!(pos_file.stream_position().unwrap(), 64 * 1024);
 }
+
+#[test]
+fn reference_checks_every_wire_byte_of_all_message_types() {
+    let mut input = &include_bytes!("../../tests/data/mixed.itch")[..];
+    let mut types = std::collections::BTreeSet::new();
+    while !input.is_empty() {
+        let size = u16::from_be_bytes([input[0], input[1]]) as usize;
+        let body = &input[2..2 + size];
+        let message = lunary::MessageRef::decode(body).unwrap().to_owned();
+        types.insert(body[0]);
+        assert!(super::driver::wire::matches(&message, body));
+        assert!(!super::driver::wire::matches(&message, &body[..size - 1]));
+
+        // Mutate the reference only. Do not decode it again for the comparison.
+        let mut changed = body.to_vec();
+        for pos in 0..size {
+            changed[pos] ^= 1;
+            assert!(
+                !super::driver::wire::matches(&message, &changed),
+                "unchecked byte {pos} in message {}",
+                body[0] as char
+            );
+            changed[pos] ^= 1;
+        }
+        input = &input[2 + size..];
+    }
+    assert_eq!(types.len(), 23);
+}

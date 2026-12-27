@@ -339,7 +339,7 @@ fn low_latency_borrows_contiguous_frames_without_copying() {
 }
 
 #[test]
-fn streaming_matches_separate_validation_for_every_single_byte_body_change() {
+fn validated_decoders_match_separate_validation_for_every_single_byte_body_change() {
     for (mut frame, _) in independent_vectors() {
         // Keep the file length intact and try every value at each body offset.
         for pos in 2..frame.len() {
@@ -350,6 +350,10 @@ fn streaming_matches_separate_validation_for_every_single_byte_body_change() {
                     msg.validate()?;
                     Ok(msg.to_owned())
                 });
+                assert_eq!(
+                    MessageRef::decode(&frame[2..]).map(|msg| msg.to_owned()),
+                    expected
+                );
                 let (records, result) = run_low_latency(&frame, frame.len());
                 match expected {
                     Ok(message) => {

@@ -174,19 +174,23 @@ macro_rules! layouts {
             /// type byte, without the two-byte file length prefix).
             #[inline(always)]
             pub fn decode(body: &'a [u8]) -> Result<Self> {
-                let msg = Self::decode_raw(body)?;
-                msg.validate()?;
-                Ok(msg)
+                Self::check_body_length(body)?;
+                Self::decode_frame_body(body)
             }
 
             /// Decode a single ITCH body without applying feed-revision field checks.
             #[inline(always)]
             pub fn decode_raw(body: &'a [u8]) -> Result<Self> {
+                Self::check_body_length(body)?;
+                Self::decode_checked_body(body, false)
+            }
+
+            #[inline]
+            fn check_body_length(body: &[u8]) -> Result<()> {
                 let (&kind, _) = body.split_first().ok_or(ParseError::InvalidHeader {
                     reason: "empty ITCH body",
                 })?;
-                frame::check_length(kind, body.len())?;
-                Self::decode_checked_body(body, false)
+                frame::check_length(kind, body.len())
             }
 
             #[inline(always)]
