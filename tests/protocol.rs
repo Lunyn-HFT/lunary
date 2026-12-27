@@ -167,6 +167,7 @@ fn strict_validation_is_separate_from_framing() {
         (b'S', 12, 1, 1),
         (b'A', 36, 19, b'X'),
         (b'A', 36, 35, 1),
+        (b'H', 25, 20, 0xff),
         (b'R', 39, 19, b'?'),
         (b'I', 50, 27, b'Z'),
         (b'F', 40, 36, 0xff),

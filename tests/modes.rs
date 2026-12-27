@@ -412,14 +412,14 @@ fn sept_2026_field_policy_matches_in_both_modes() {
         })
     ));
 
-    // Participant state 'E' removed in September 14, 2026 spec; A/W/S/D accepted.
+    // Older ITCH 5.0 archives can also contain E (Excused/Withdrawn).
     let mut l = get(b'L');
-    for valid in b"AWSD" {
+    for valid in b"AEWSD" {
         l[2 + 25] = *valid;
         assert!(run_low_latency(&l, l.len()).1.is_ok());
         assert!(run_replay(&l, 2, l.len()).1.is_ok());
     }
-    l[2 + 25] = b'E';
+    l[2 + 25] = b'X';
     assert_eq!(run_low_latency(&l, l.len()), run_replay(&l, 2, l.len()));
     assert!(matches!(
         run_low_latency(&l, l.len()).1,
@@ -429,6 +429,20 @@ fn sept_2026_field_policy_matches_in_both_modes() {
                 field: "market participant state",
             },
         })
+    ));
+
+    // Preserve both bytes verbatim and continue delivering subsequent frames.
+    l[2 + 25] = b'E';
+    let mut h = get(b'H');
+    h[2 + 20] = b'X';
+    let feed = [l, h, get(b'S')].concat();
+    let live = run_low_latency(&feed, 1);
+    assert_eq!(live, run_replay(&feed, 2, 3));
+    assert!(live.1.is_ok());
+    assert!(matches!(
+        live.0.as_slice(),
+        [Message::MarketParticipantPosition(l), Message::StockTradingAction(h), Message::SystemEvent(_)]
+            if l.market_participant_state == 'E' && h.reserved == 'X'
     ));
 
     // Stock Directory listing-dependent rules (Nasdaq ITCH 5.0 §1.2.1):

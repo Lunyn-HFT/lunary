@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
-//! Validated Nasdaq TotalView-ITCH 5.0 (September 14, 2026) file-frame parser.
+//! Validated [Nasdaq TotalView-ITCH 5.0] (September 14, 2026) file-frame parser.
+//! Both modes also accept the legacy participant state `E` (Excused/Withdrawn).
 //!
-//! Use [`LowLatency`] for synchronous incremental decoding of borrowed slices,
-//! or [`replay`] / [`Replay`] for bounded-memory ordered decoding of any
-//! [`std::io::Read`] source.
+//! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
+//! Use [`replay`] / [`Replay`] for finite [`std::io::Read`] sources that can be read
+//! ahead without waiting for a callback.
+//!
+//! [Nasdaq TotalView-ITCH 5.0]: https://assets.ctfassets.net/mx0rke14e5yt/5Uz6MGJxbo4wRPou8KveFs/0c3143e52b4e9e586db7d9194c444326/9-14-26_TVITCH_5.0.pdf
 
 mod concurrent;
 pub mod error;

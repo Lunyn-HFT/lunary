@@ -12,7 +12,6 @@ use lunary::{Message, Progress, Replay, expected_length};
 use std::fs::File;
 use std::hint::black_box;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::Path;
 use std::time::Instant;
 
 type BenchResult<T> = Result<T, String>;
@@ -129,6 +128,15 @@ pub fn run(args: CliArgs) -> BenchResult<()> {
     if !args.validate && modes.len() > 1 {
         return Err("comparisons require ordered validation".into());
     }
+    // Check even dangling symlinks before scanning the input. create_new below
+    // still protects files created while the benchmark is running.
+    if let Some(output) = args.output_format.filename() {
+        match std::fs::symlink_metadata(output) {
+            Ok(_) => return Err(format!("{output} already exists")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{output}: {e}")),
+        }
+    }
     let (probe, identity) = open_regular(&args.path)?;
     if identity.size == 0 {
         return Err("empty ITCH input".into());
@@ -205,20 +213,19 @@ fn summarize<'a>(name: &'a str, messages: u64, times_ms: &mut [f64]) -> Row<'a> 
 }
 
 fn print_results(rows: &[Row<'_>], config: &CliArgs, bytes: u64) -> BenchResult<()> {
-    if config.output_format == OutputFormat::Human {
+    let Some(output) = config.output_format.filename() else {
         println!(
-            "{} iterations, {} warmup, {bytes} bytes",
+            "{} iterations, {} warmup, {bytes} bytes, owned message delivery",
             config.iterations, config.warmup_iterations
         );
         for (name, n, ms, mps, _) in rows {
             println!("[{name}] Parsed {n} messages in {ms:.3} ms ({mps:.3} M msg/s)");
         }
         return Ok(());
-    }
-    let json = config.output_format == OutputFormat::Json;
-    let output = Path::new(if json { "results.json" } else { "results.csv" });
-    let mut file = std::io::BufWriter::new(File::create_new(output).map_err(|e| e.to_string())?);
-    if json {
+    };
+    let mut file =
+        std::io::BufWriter::new(File::create_new(output).map_err(|e| format!("{output}: {e}"))?);
+    if config.output_format == OutputFormat::Json {
         writeln!(
             file,
             r#"{{"bytes":{bytes},"iterations":{},"warmup_iterations":{},"results":["#,

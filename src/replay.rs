@@ -9,7 +9,15 @@ use std::io::{self, Read};
 const BLOCK: usize = 64 * 1024;
 
 /// Replay finite input in order. The callback runs on the calling thread.
-/// At most two reusable 64 KiB slots per worker, including results waiting for delivery.
+///
+/// Replay can read two 64 KiB blocks per worker before the first callback
+/// (384 KiB with three workers). A shorter stream may wait for EOF. Use
+/// [`crate::LowLatency`] if a producer waits for callbacks before sending more.
+///
+/// Each worker has up to two reusable slots. Each slot reserves 64 KiB plus
+/// 52 bytes for input and space for 4,684 owned [`Message`] values. With
+/// 80-byte messages, this is about 0.84 MiB per worker excluding thread
+/// stacks and queue overhead.
 #[derive(Debug, Clone, Copy)]
 pub struct Replay {
     workers: usize,

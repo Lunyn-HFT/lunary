@@ -94,7 +94,8 @@ impl MessageRef<'_> {
             Self::StockTradingAction(m) => {
                 stock(m.stock)?;
                 check("HPQT".contains(m.trading_state), "trading state")?;
-                check(m.reserved == ' ', "reserved")?;
+                // ITCH specifies an Alpha byte here without assigning a value.
+                check(m.reserved.is_ascii(), "reserved")?;
                 check(REASONS.contains(&m.reason), "reason")
             }
             Self::RegShoRestriction(m) => {
@@ -109,8 +110,9 @@ impl MessageRef<'_> {
                     "primary market maker",
                 )?;
                 check("NPSRL".contains(m.market_maker_mode), "market maker mode")?;
+                // Preserve E (Excused/Withdrawn) from earlier ITCH 5.0 archives.
                 check(
-                    "AWSD".contains(m.market_participant_state),
+                    "AEWSD".contains(m.market_participant_state),
                     "market participant state",
                 )
             }

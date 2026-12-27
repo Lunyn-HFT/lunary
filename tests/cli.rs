@@ -105,6 +105,20 @@ fn cap_ends_on_a_frame_boundary_but_physical_truncation_fails() {
 }
 
 #[test]
+fn existing_output_is_reported_before_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("feed"), [0xff]).unwrap();
+    for (flag, name) in [("--json", "results.json"), ("--csv", "results.csv")] {
+        std::fs::write(path.join(name), b"keep").unwrap();
+        let out = bench(path, &["feed", flag]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
+        assert_eq!(std::fs::read(path.join(name)).unwrap(), b"keep");
+    }
+}
+
+#[test]
 fn structured_output_refuses_to_overwrite_hard_linked_input() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();

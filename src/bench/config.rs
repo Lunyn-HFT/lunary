@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Validate and time Nasdaq TotalView-ITCH 5.0 file decoding
+Validate and time Nasdaq TotalView-ITCH 5.0 file decoding with owned message delivery
 
 Usage: itch-bench [OPTIONS] <file> [mode] [max_size_mb]
 
@@ -26,6 +26,16 @@ pub enum OutputFormat {
     Human,
     Json,
     Csv,
+}
+
+impl OutputFormat {
+    pub fn filename(self) -> Option<&'static str> {
+        match self {
+            Self::Human => None,
+            Self::Json => Some("results.json"),
+            Self::Csv => Some("results.csv"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
