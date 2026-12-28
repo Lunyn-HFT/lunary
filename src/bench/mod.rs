@@ -1,4 +1,4 @@
-//! File open, reads, decoding, owned delivery and worker joins are timed.
+//! File open, reads, decoding and delivery are timed.
 //! A separate, bounded pass verifies order and compares fields against wire offsets.
 pub mod config;
 mod driver;
@@ -9,7 +9,7 @@ mod utils;
 
 use config::{CliArgs, Mode, OutputFormat};
 use driver::{FileIdentity, HashingReader, compare_next, digest_raw, open_regular};
-use lunary::{Message, Progress, Replay, expected_length};
+use lunary::{Message, Progress, expected_length};
 use std::fs::File;
 use std::hint::black_box;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -63,8 +63,11 @@ fn pass(
         seen.bytes += n as u64;
         Ok(())
     };
-    let replay = (mode == "replay").then(Replay::default);
-    let result = driver::decode(&mut source, replay, emit);
+    let result = if mode == "scan" {
+        driver::scan_blocks(&mut source, emit)
+    } else {
+        driver::decode(&mut source, emit)
+    };
     let consumed_bytes = limit - source.limit();
     let mut inner = source.into_inner();
     match result {
@@ -135,9 +138,9 @@ pub fn run(args: CliArgs) -> BenchResult<()> {
     }
     let modes: &[&str] = match args.mode {
         Mode::LowLatency => &["low-latency"],
-        Mode::Replay => &["replay"],
+        Mode::Scan => &["scan"],
         Mode::Trusted => return trusted::run(&args),
-        Mode::All => &["low-latency", "replay"],
+        Mode::All => &["low-latency", "scan"],
     };
     let (probe, identity) = open_regular(&args.path)?;
     if identity.size == 0 {

@@ -1,6 +1,6 @@
 //! Finite cross-mode checks. Agreement cannot rule out a bug in common code.
 #![forbid(unsafe_code)]
-use lunary::{LowLatency, Message, Progress, Replay, StreamResult};
+use lunary::{LowLatency, Message, Progress, StreamResult};
 type Observation = (Vec<Message>, StreamResult<Progress>);
 
 fn streaming(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Observation {
@@ -16,14 +16,6 @@ fn streaming(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Observation {
     }
     (messages, parser.finish())
 }
-fn replay(data: &[u8]) -> Observation {
-    let mut messages = Vec::new();
-    let result = Replay::new(3).unwrap().run(data, |m| {
-        messages.push(m);
-        Ok(())
-    });
-    (messages, result)
-}
 fn compare(data: &[u8], label: &str, index: usize) -> Observation {
     let first = streaming([data]);
     assert_eq!(
@@ -37,7 +29,6 @@ fn compare(data: &[u8], label: &str, index: usize) -> Observation {
         Ok(())
     });
     assert_eq!(first, (scanned, result), "{label} {index}, scan");
-    assert_eq!(first, replay(data), "{label} {index}, replay");
     first
 }
 #[test]
@@ -115,7 +106,7 @@ fn every_arrival_order_delivers_only_a_contiguous_prefix() {
         let mut session = Session::new(id, 1);
         let mut delivered = Vec::new();
         let mut wanted = 0;
-        // First submit a permutation, then replay the original ordered
+        // First submit a permutation, then submit the original ordered
         // packets. Prefixes of each permutation model dropped suffixes.
         while !remaining.is_empty() {
             let radix = remaining.len();

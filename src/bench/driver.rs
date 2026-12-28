@@ -4,9 +4,7 @@
 #[path = "wire.rs"]
 pub(super) mod wire;
 
-use lunary::{
-    LowLatency, Message, MessageRef, ParseError, Progress, Replay, StreamError, StreamResult,
-};
+use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, StreamError, StreamResult};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
@@ -105,29 +103,82 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
     Ok(())
 }
 
+fn read_at(source: &mut impl Read, buf: &mut [u8], offset: u64) -> StreamResult<usize> {
+    loop {
+        let error = match source.read(buf) {
+            Ok(n) if n <= buf.len() => return Ok(n),
+            Ok(_) => io::Error::new(
+                io::ErrorKind::InvalidData,
+                "reader returned more bytes than requested",
+            ),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => e,
+        };
+        return Err(StreamError {
+            offset,
+            error: error.into(),
+        });
+    }
+}
+
 pub fn decode(
     mut source: impl Read,
-    replay: Option<Replay>,
     mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    if let Some(replay) = replay {
-        return replay.run(source, emit);
-    }
     let mut parser = LowLatency::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
-        match source.read(&mut buffer) {
-            Ok(0) => return parser.finish(),
-            Ok(n) => parser.push(&buffer[..n], |m| emit(m.to_owned()))?,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                return Err(StreamError {
-                    offset: parser
-                        .progress()
-                        .bytes
-                        .saturating_add(parser.pending_bytes() as u64),
-                    error: e.into(),
-                });
+        let offset = parser
+            .progress()
+            .bytes
+            .saturating_add(parser.pending_bytes() as u64);
+        let n = read_at(&mut source, &mut buffer, offset)?;
+        if n == 0 {
+            return parser.finish();
+        }
+        parser.push(&buffer[..n], |m| emit(m.to_owned()))?;
+    }
+}
+
+/// Run the slice decoder with bounded memory. Only an incomplete final frame
+/// can span reads. All offsets returned to the caller are file-relative.
+pub fn scan_blocks(
+    mut source: impl Read,
+    mut emit: impl FnMut(Message) -> lunary::Result<()>,
+) -> StreamResult<Progress> {
+    let mut buf = vec![0; 64 * 1024];
+    let mut done = Progress::default();
+    let mut pending = 0;
+    loop {
+        let n = read_at(
+            &mut source,
+            &mut buf[pending..],
+            done.bytes + pending as u64,
+        )?;
+        if n == 0 && pending == 0 {
+            return Ok(done);
+        }
+        let end = pending + n;
+        let mut callback_failed = false;
+        let result = lunary::scan(&buf[..end], lunary::Validation::Compatible, |msg| {
+            emit(msg.to_owned()).inspect_err(|_| callback_failed = true)?;
+            done.messages += 1;
+            Ok(())
+        });
+        match result {
+            Ok(progress) => {
+                done.bytes += progress.bytes;
+                pending = 0;
+            }
+            Err(err) if n != 0 && !callback_failed && err.error.is_truncated() => {
+                let start = err.offset as usize;
+                buf.copy_within(start..end, 0);
+                pending = end - start;
+                done.bytes += err.offset;
+            }
+            Err(mut err) => {
+                err.offset += done.bytes;
+                return Err(err);
             }
         }
     }

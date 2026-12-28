@@ -13,7 +13,7 @@ Compare the same validated output on the same host with identical compiler flags
 )
 ```
 
-Both builds use `rustc --edition 2024 -O` and default features. Each process preloads the sample, checks typed fields against wire offsets outside timing, warms twice and times one complete pass. The default is 20 alternating pairs. Streaming uses 1,024-byte pushes and consumes borrowed or owned messages. Ordered replay includes startup, batching and shutdown of three workers.
+Both builds use `rustc --edition 2024 -O` and default features. Each process preloads the sample, checks typed fields against wire offsets outside timing, warms twice and times one complete pass. The default is 20 alternating pairs. Streaming uses 1,024-byte pushes and consumes borrowed or owned messages. The [session benchmark](../tools/perf/session/src/main.rs) measures LowLatency, scan and Trusted on the same data, both sequentially and across independent ranges.
 
 Keep `passes.csv`. The summary reports rates, paired wins and the median percentage change across pairs. That change can differ from the ratio of the two medians. The 95% interval uses 10,000 resamples of whole pairs. A result spanning zero is inconclusive. Check run order, drift and outliers before claiming a gain.
 

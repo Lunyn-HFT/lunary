@@ -82,8 +82,7 @@ fn fixture(kind: u8, n: u16) -> Vec<u8> {
 }
 
 #[test]
-fn replay_keeps_validation_when_slots_are_reused() {
-    // Exceed the four 64 KiB slots of a two-worker pool.
+fn validation_policy_applies_throughout_a_large_slice() {
     let mut data = frame_for(b'L').repeat(10_000);
     let offset = data.len() as u64;
     let mut legacy = frame_for(b'L');
@@ -110,27 +109,6 @@ fn replay_keeps_validation_when_slots_are_reused() {
             .unwrap()
             .messages,
         10_002
-    );
-
-    let replay = Replay::new(2).unwrap();
-    let progress = replay.run(data.as_slice(), |_| Ok(())).unwrap();
-    assert_eq!(progress.messages, 10_002);
-
-    let mut delivered = 0;
-    let error = replay
-        .with_validation(Validation::Current)
-        .run(data.as_slice(), |_| {
-            delivered += 1;
-            Ok(())
-        })
-        .unwrap_err();
-    assert_eq!(delivered, 10_000);
-    assert_eq!(error.offset, offset);
-    assert_eq!(
-        error.error,
-        ParseError::InvalidField {
-            field: "market participant state"
-        }
     );
 }
 
@@ -172,7 +150,7 @@ fn all_wire_types_and_every_split() {
                 }
             );
             assert_eq!(
-                replay(bad.as_slice(), |_| Ok(())).unwrap_err(),
+                scan(&bad, Validation::Compatible, |_| Ok(())).unwrap_err(),
                 StreamError { offset: 0, error }
             );
             assert!(matches!(
@@ -204,15 +182,13 @@ fn all_wire_types_and_every_split() {
         assert_eq!(actual, expected, "split {split}");
     }
 
-    let mut replayed = Vec::new();
-    Replay::new(3)
-        .unwrap()
-        .run(data.as_slice(), |m| {
-            replayed.push(m);
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(replayed, expected);
+    let mut scanned = Vec::new();
+    scan(&data, Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(scanned, expected);
 }
 
 #[test]
@@ -247,7 +223,7 @@ fn strict_validation_is_separate_from_framing() {
             })
         ));
         assert!(matches!(
-            replay(data.as_slice(), |_| Ok(())),
+            scan(&data, Validation::Compatible, |_| Ok(())),
             Err(StreamError {
                 offset: 0,
                 error: ParseError::InvalidField { .. },
@@ -264,7 +240,7 @@ fn strict_validation_is_separate_from_framing() {
             .and_then(|()| ll.finish())
             .is_ok();
         assert_eq!(ok, v < 86_400_000_000_000);
-        assert_eq!(replay(data.as_slice(), |_| Ok(())).is_ok(), ok);
+        assert_eq!(scan(&data, Validation::Compatible, |_| Ok(())).is_ok(), ok);
     }
 }
 

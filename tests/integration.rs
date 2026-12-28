@@ -22,16 +22,16 @@ fn test_parser_count_and_order_consistency() {
     .unwrap();
     let ll_prog = ll.finish().unwrap();
 
-    let mut rp_msgs = Vec::new();
-    let rp_prog = replay(buf.as_slice(), |m| {
-        rp_msgs.push(m);
+    let mut scan_msgs = Vec::new();
+    let scan_prog = scan(&buf, Validation::Compatible, |m| {
+        scan_msgs.push(m.to_owned());
         Ok(())
     })
     .unwrap();
 
     assert_eq!(ll_prog.messages, 1000);
-    assert_eq!(ll_prog, rp_prog);
-    assert_eq!(ll_msgs, rp_msgs);
+    assert_eq!(ll_prog, scan_prog);
+    assert_eq!(ll_msgs, scan_msgs);
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn test_invalid_utf8_stock() {
     assert!(msg.stock_str().is_err());
     assert!(msg.to_owned().stock_str().is_err());
     assert!(MessageRef::decode(&buf[2..]).is_err());
-    assert!(replay(buf.as_slice(), |_| Ok(())).is_err());
+    assert!(scan(&buf, Validation::Compatible, |_| Ok(())).is_err());
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn test_invalid_utf8_mpid() {
     assert!(msg.mpid_str().is_err());
     assert!(msg.to_owned().mpid_str().is_err());
     assert!(MessageRef::decode(&buf[2..]).is_err());
-    assert!(replay(buf.as_slice(), |_| Ok(())).is_err());
+    assert!(scan(&buf, Validation::Compatible, |_| Ok(())).is_err());
 }
 
 #[test]
@@ -113,14 +113,14 @@ fn test_truncated_data_returns_error_without_panic() {
             })
             .and_then(|()| ll.finish());
 
-        let mut rp_count = 0usize;
-        let rp_res = replay(truncated, |_| {
-            rp_count += 1;
+        let mut scan_count = 0usize;
+        let scan_res = scan(truncated, Validation::Compatible, |_| {
+            scan_count += 1;
             Ok(())
         });
 
-        assert_eq!(ll_count, rp_count);
-        assert_eq!(ll_res, rp_res);
+        assert_eq!(ll_count, scan_count);
+        assert_eq!(ll_res, scan_res);
         assert_eq!(ll_count, truncate_at / 14);
         if truncate_at.is_multiple_of(14) {
             assert!(ll_res.is_ok());
@@ -147,14 +147,14 @@ fn test_corrupted_message_types_stop_at_first_error_without_panic() {
         })
         .and_then(|()| ll.finish());
 
-    let mut rp_count = 0usize;
-    let rp_res = replay(buf.as_slice(), |_| {
-        rp_count += 1;
+    let mut scan_count = 0usize;
+    let scan_res = scan(&buf, Validation::Compatible, |_| {
+        scan_count += 1;
         Ok(())
     });
 
     assert_eq!(ll_count, 10);
-    assert_eq!(rp_count, 10);
+    assert_eq!(scan_count, 10);
     assert_eq!(
         ll_res,
         Err(StreamError {
@@ -162,7 +162,7 @@ fn test_corrupted_message_types_stop_at_first_error_without_panic() {
             error: ParseError::InvalidMessageType(0xFF),
         })
     );
-    assert_eq!(rp_res, ll_res);
+    assert_eq!(scan_res, ll_res);
 }
 
 #[test]
@@ -196,11 +196,11 @@ fn test_odd_chunk_streaming_no_data_loss() {
     assert_eq!(progress.bytes, data.len() as u64);
     assert_eq!(parsed.len(), 50);
 
-    let mut replayed = Vec::new();
-    replay(data.as_slice(), |m| {
-        replayed.push(m);
+    let mut scanned = Vec::new();
+    scan(&data, Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
         Ok(())
     })
     .unwrap();
-    assert_eq!(replayed, parsed);
+    assert_eq!(scanned, parsed);
 }

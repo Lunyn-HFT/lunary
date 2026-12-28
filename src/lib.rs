@@ -5,8 +5,7 @@
 //!
 //! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
 //! Use [`scan`] for a complete slice of frames already in memory.
-//! Use [`replay`] / [`Replay`] for finite [`std::io::Read`] sources that can be read
-//! ahead without waiting for a callback.
+//! Use [`trusted::scan`] only for a verified archive whose bytes have not changed.
 //!
 //! Each of these accepts a sequence of two-byte big-endian lengths and
 //! ITCH bodies. Call [`LowLatency::finish`] at EOF to detect a truncated tail.
@@ -45,14 +44,12 @@
 //! archive is complete. [`MessageRef::decode_raw`] skips field validation.
 //! [`trusted`] assumes correct framing and skips field checks for local archives.
 
-mod concurrent;
 /// Parse failures and field diagnostics.
 pub mod error;
 mod frame;
 /// Owned and borrowed records for every supported wire type.
 pub mod messages;
 pub mod moldudp64;
-mod replay;
 mod stream;
 pub mod trusted;
 mod validation;
@@ -73,5 +70,4 @@ pub use messages::{
     StockDirectoryRef, StockTradingActionMessage, StockTradingActionRef, SystemEventMessage,
     SystemEventRef, ToOwnedMessage, TradeMessage, TradeRef, expected_length,
 };
-pub use replay::{Replay, replay};
 pub use stream::{LowLatency, Progress, StreamError, StreamResult, scan};

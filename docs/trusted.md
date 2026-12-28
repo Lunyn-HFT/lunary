@@ -1,6 +1,6 @@
 # Trusted mode for local ITCH archives
 
-Choose Trusted for repeated analytics on a stable, uncompressed archive whose framing you already trust. Keep LowLatency for live data and Replay for validated parallel delivery. To establish trust in an unfamiliar archive, run a validated scan first and retain the same bytes.
+Choose Trusted for repeated analytics on a stable, uncompressed archive whose framing you already trust. Use LowLatency for live data or `scan` to validate a complete slice. To establish trust in an unfamiliar archive, run a validated scan first and retain the same bytes.
 
 ## Input contract
 

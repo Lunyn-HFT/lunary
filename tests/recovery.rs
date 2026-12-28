@@ -1,7 +1,9 @@
 //! Check restart from the last committed boundary independently of read-ahead.
 #![forbid(unsafe_code)]
 use lunary::moldudp64::{DeliveryError, PacketError, Session};
-use lunary::{LowLatency, Message, MessageRef, ParseError, Replay};
+#[path = "../src/bench/driver.rs"]
+mod driver;
+use lunary::{LowLatency, Message, MessageRef, ParseError, Validation, scan};
 use std::io::{self, Read};
 
 const DATA: &[u8] = include_bytes!("data/mixed.itch");
@@ -30,17 +32,15 @@ impl Read for Fault {
 #[test]
 fn reader_failure_at_every_byte_restarts_from_the_committed_frame() {
     let good = expected();
-    let replay = Replay::new(2).unwrap();
     for cut in 0..=DATA.len() {
         let mut output = Vec::new();
         let mut checkpoint = 0;
-        let error = replay
-            .run(DATA[..cut].chain(Fault), |record| {
-                checkpoint += record.frame_len();
-                output.push(record);
-                Ok(())
-            })
-            .unwrap_err();
+        let error = driver::decode(DATA[..cut].chain(Fault), |record| {
+            checkpoint += record.frame_len();
+            output.push(record);
+            Ok(())
+        })
+        .unwrap_err();
         assert_eq!(error.offset, cut as u64);
         assert!(matches!(error.error, ParseError::Io(_)));
         let mut end = 0;
@@ -53,12 +53,11 @@ fn reader_failure_at_every_byte_restarts_from_the_committed_frame() {
             .count();
         assert_eq!(output, good[..count]);
         assert!(checkpoint <= cut);
-        let rest = replay
-            .run(&DATA[checkpoint..], |record| {
-                output.push(record);
-                Ok(())
-            })
-            .unwrap();
+        let rest = driver::decode(&DATA[checkpoint..], |record| {
+            output.push(record);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(checkpoint as u64 + rest.bytes, DATA.len() as u64);
         assert_eq!(output, good, "read failure after {cut} bytes");
     }
@@ -71,7 +70,6 @@ fn reader_failure_at_every_byte_restarts_from_the_committed_frame() {
 #[test]
 fn consumer_failure_at_every_record_preserves_the_restart_boundary() {
     let good = expected();
-    let replay = Replay::new(3).unwrap();
     let mut start = 0;
     for index in 0..good.len() {
         let mut stream = LowLatency::new();
@@ -83,10 +81,8 @@ fn consumer_failure_at_every_record_preserves_the_restart_boundary() {
             prefix.push(record);
             Ok(())
         };
-        let mut reader = DATA;
-        let failed = replay.run(&mut reader, &mut save).unwrap_err();
+        let failed = scan(DATA, Validation::Compatible, |m| save(m.to_owned())).unwrap_err();
         assert_eq!(failed.offset, start as u64);
-        assert!(reader.is_empty(), "short input was read ahead");
         assert_eq!(prefix, good[..index]);
         let mut pushed = vec![];
         let error = stream
@@ -114,17 +110,16 @@ fn consumer_failure_at_every_record_preserves_the_restart_boundary() {
             })
             .unwrap();
         retry.finish().unwrap();
-        replay
-            .run(&DATA[start..], |record| {
-                prefix.push(record);
-                Ok(())
-            })
-            .unwrap();
+        scan(&DATA[start..], Validation::Compatible, |record| {
+            prefix.push(record.to_owned());
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(prefix, good);
         assert_eq!(pushed, good);
         start += good[index].frame_len();
     }
-    println!("23 callback failures recovered in both stream and replay");
+    println!("23 callback failures recovered in both streaming and scan");
 }
 
 #[test]
@@ -175,9 +170,8 @@ fn every_packet_callback_can_fail_and_retry_with_idempotent_writes() {
 }
 
 #[test]
-fn callback_error_precedes_a_later_decode_error_after_slot_reuse() {
-    // More than two windows with three workers. Fail near the end of a
-    // mixed-length batch, before a bad frame that the worker has already seen.
+fn callback_error_precedes_a_later_decode_error_across_blocks() {
+    // Fail near the end of a mixed-length stream just before a bad header.
     let prior = DATA.repeat(1200);
     let mut input = prior.clone();
     input.extend_from_slice(DATA);
@@ -186,17 +180,15 @@ fn callback_error_precedes_a_later_decode_error_after_slot_reuse() {
     let prefix_count = 1200 * messages.len();
     for stop in [0, 1, 11, messages.len() - 1, messages.len()] {
         let mut calls = 0;
-        let failed = Replay::new(3)
-            .unwrap()
-            .run(input.as_slice(), |message| {
-                assert_eq!(message, messages[calls % messages.len()]);
-                if calls == prefix_count + stop {
-                    return Err(ParseError::Io("consumer".into()));
-                }
-                calls += 1;
-                Ok(())
-            })
-            .unwrap_err();
+        let failed = driver::scan_blocks(input.as_slice(), |message| {
+            assert_eq!(message, messages[calls % messages.len()]);
+            if calls == prefix_count + stop {
+                return Err(ParseError::Io("consumer".into()));
+            }
+            calls += 1;
+            Ok(())
+        })
+        .unwrap_err();
         let offset = prior.len()
             + messages[..stop]
                 .iter()
@@ -209,5 +201,77 @@ fn callback_error_precedes_a_later_decode_error_after_slot_reuse() {
         } else {
             assert_eq!(failed.error, ParseError::Io("consumer".into()));
         }
+    }
+}
+
+#[test]
+fn block_scans_handle_every_split_and_partial_tail() {
+    let good = expected();
+    for cut in 0..=DATA.len() {
+        let mut output = Vec::new();
+        let progress = driver::scan_blocks(DATA[..cut].chain(&DATA[cut..]), |record| {
+            output.push(record);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(output, good, "split {cut}");
+        assert_eq!(progress.bytes, DATA.len() as u64);
+        assert_eq!(progress.messages, good.len() as u64);
+        let prefix = &DATA[..cut];
+        assert_eq!(
+            driver::scan_blocks(prefix, |_| Ok(())),
+            scan(prefix, Validation::Compatible, |_| Ok(())),
+            "EOF after {cut} bytes"
+        );
+        let err = driver::scan_blocks(prefix.chain(Fault), |_| Ok(())).unwrap_err();
+        assert_eq!(err.offset, cut as u64);
+        assert!(matches!(err.error, ParseError::Io(_)));
+    }
+}
+
+#[test]
+fn block_scans_propagate_consumer_truncation_without_retrying() {
+    let mut calls = 0;
+    let consumer_error = ParseError::TruncatedMessage {
+        expected: 10,
+        actual: 1,
+    };
+    let err = driver::scan_blocks(DATA.chain(Fault), |_| {
+        calls += 1;
+        Err(consumer_error.clone())
+    })
+    .unwrap_err();
+    assert_eq!(calls, 1);
+    assert_eq!(err.offset, 0);
+    assert_eq!(err.error, consumer_error);
+}
+
+#[test]
+fn readers_retry_interruptions_and_reject_impossible_byte_counts() {
+    struct Broken(bool);
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            if std::mem::take(&mut self.0) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(usize::MAX)
+        }
+    }
+    for blocks in [false, true] {
+        let mut source = DATA[..21].chain(Broken(true));
+        let mut delivered = 0;
+        let emit = |_| {
+            delivered += 1;
+            Ok(())
+        };
+        let err = if blocks {
+            driver::scan_blocks(&mut source, emit)
+        } else {
+            driver::decode(&mut source, emit)
+        }
+        .unwrap_err();
+        assert_eq!(delivered, 1);
+        assert_eq!(err.offset, 21);
+        assert!(matches!(err.error,ParseError::Io(ref message) if message.contains("more bytes")));
     }
 }

@@ -1,13 +1,15 @@
 //! Check one regular trading day's length-prefixed ITCH stream from stdin.
 //! Event order is an archive policy, independent of per-message validation.
 //! This cannot detect missing ordinary messages between two system events.
-use lunary::{Message, ParseError, Progress, StreamError, StreamResult, replay};
+#[path = "../src/bench/driver.rs"]
+mod driver;
+use lunary::{Message, ParseError, Progress, StreamError, StreamResult};
 use std::io::{self, Read};
 use std::process::ExitCode;
 
 fn verify_day(input: impl Read) -> StreamResult<Progress> {
     let mut remaining = &b"OSQMEC"[..];
-    let progress = replay(input, |message| {
+    let progress = driver::decode(input, |message| {
         let Some(&next) = remaining.first() else {
             return Err(ParseError::StateError {
                 reason: "message after End of Messages (C)",

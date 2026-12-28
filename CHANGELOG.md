@@ -5,7 +5,7 @@
 ### Validated scanning
 
 - Added `scan(input, policy, callback)` for complete framed slices. Callbacks can retain views that borrow from the input. The `local_scan` example supports bounded reads and optional preloading.
-- Streaming and complete slices share field checks and preserve prefix error ordering. Replay workers and MoldUDP64 packet staging use the complete-slice decoder.
+- Streaming and complete slices share field checks and preserve prefix error ordering. MoldUDP64 packet staging uses the complete-slice decoder.
 
 ### Trusted archive scanning
 
@@ -14,6 +14,7 @@
 
 ### Migrating from 0.3.1
 
+- The `Replay` type, `replay()` function and worker pool have been removed. Use `LowLatency` for a reader or `scan` for a complete slice. Both deliver borrowed records in order. Use `to_owned()` to retain them. The CLI now accepts `--mode scan` and runs both validated paths by default.
 - Use Rust 1.93 or newer. Add fallback arms to exhaustive matches on `ParseError` and `PacketError`. Both enums are now non-exhaustive.
 - Existing constructors keep the compatible validation policy. Choose `Validation::Current` to reject retired participant state `E`.
 - `Session::accept_with` now advances the checkpoint after callbacks return. Use `try_accept_with` for fallible writes and `request_until` to encode a gap request. Resume saved state with `Session::from_checkpoint`. See [retry behavior](docs/delivery.md).

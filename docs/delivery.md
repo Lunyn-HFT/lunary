@@ -9,7 +9,7 @@ Both policies check framing, timestamps and supported [ITCH 5.0](https://assets.
 
 ## File and stream retries
 
-`LowLatency` stops on the first error. Earlier callbacks may have succeeded. Discard the failed stream. Call `finish()` at clean EOF to check the final fragment. `Replay` reads ahead into bounded batches and delivers owned records in order. Use it for a finite reader that can reach EOF without waiting for a callback.
+`LowLatency` stops on the first error. Earlier callbacks may have succeeded. Discard the failed stream. Call `finish()` at clean EOF to check the final fragment. Use `to_owned()` if you need to keep a record after the callback returns.
 
 `scan` starts at byte zero of the supplied slice. A partial tail is an error even if earlier records were delivered. When scanning a slice taken from the middle of an archive, start at a known frame boundary and add its file offset to any reported offset. Use `LowLatency` across arbitrary read boundaries.
 
@@ -29,7 +29,7 @@ Supply one complete [MoldUDP64](https://nasdaqtrader.com/content/technicalsuppor
 | `accept_with` | After every callback returns normally. Unwinding preserves the cursor. |
 | `try_accept_with` | After every callback succeeds. A consumer error identifies the failing sequence. |
 
-A retry after callback failure replays the **whole packet**. Earlier writes can survive. Commit output and checkpoint together or deduplicate by feed, session and sequence, checking for conflicting payloads.
+A retry after callback failure delivers the **whole packet** again. Earlier writes can survive. Commit output and checkpoint together or deduplicate by feed, session and sequence, checking for conflicting payloads.
 
 - On `Gap`, hold the packet. Send `request_until(received)` to a trusted recovery server. Validate partial replies through the same session and repeat until caught up. Retry the held packet. Bound retries and resynchronize if recovery stalls.
 - `Duplicate` matches the most recently accepted data range by start and count. An older copy may be `OutOfOrder`. Neither verifies byte equality. An `Overlap` can include unseen records. Recover from the trusted next number.

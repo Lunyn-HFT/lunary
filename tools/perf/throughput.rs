@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #[path = "../../src/bench/wire.rs"]
 mod wire;
-use lunary::{LowLatency, Message, MessageRef, Progress, Replay};
+use lunary::{LowLatency, Message, MessageRef, Progress};
 use std::{hint::black_box, time::Instant};
 
 fn stream(data: &[u8], chunk: usize, mut emit: impl FnMut(MessageRef<'_>)) -> Progress {
@@ -20,13 +20,6 @@ fn stream(data: &[u8], chunk: usize, mut emit: impl FnMut(MessageRef<'_>)) -> Pr
 
 fn pass(data: &[u8], mode: &str, chunk: usize, mut sink: impl FnMut(Message)) -> Progress {
     match mode {
-        "replay" => Replay::new(3)
-            .unwrap()
-            .run(data, |m| {
-                sink(m);
-                Ok(())
-            })
-            .unwrap(),
         "borrowed" => stream(data, chunk, |m| {
             black_box(m);
         }),

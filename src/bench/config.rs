@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 Time Nasdaq TotalView-ITCH 5.0 decoding. The default modes validate every frame.
+Use low-latency for streams or scan for blocks of file data.
 
 Usage: itch-bench [OPTIONS] <file> [mode] [max_size_mb]
        itch-bench --mode <mode> --input <file> [max_size_mb]
@@ -10,14 +11,15 @@ Usage: itch-bench [OPTIONS] <file> [mode] [max_size_mb]
 
 Arguments:
   <file>         Path to uncompressed ITCH 5.0 file
-  [mode]         low-latency, replay, or all [default: all]
+  [mode]         low-latency, scan, trusted, or all [default: all]
   [max_size_mb]  Explicit sample limit in MiB (default reads to EOF)
 
 Options:
       --input <file>    File path instead of a positional argument
       --mode <mode>     Select a mode explicitly. Trusted assumes complete local
                         archives, skips validation and may panic on malformed data.
-                        It is excluded from all. No size limit in trusted mode.
+                        Trusted rejects size limits. The default (all) runs
+                        low-latency and scan.
       --selective       Trusted only. Read just timestamps instead of all fields
   -i, --iterations <N>  Timed iterations (1..=100000) [default: 1]
   -w, --warmup <N>      Warmup iterations (0..=100000) [default: 0]
@@ -48,7 +50,7 @@ impl OutputFormat {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     LowLatency,
-    Replay,
+    Scan,
     Trusted,
     All,
 }
@@ -191,12 +193,12 @@ pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
     };
     let mode = match mode_str.as_str() {
         "low-latency" => Mode::LowLatency,
-        "replay" => Mode::Replay,
+        "scan" => Mode::Scan,
         "all" => Mode::All,
         "trusted" => Mode::Trusted,
         other => {
             return Err(format!(
-                "invalid mode '{other}'; expected low-latency, replay, trusted, or all"
+                "invalid mode '{other}'; expected low-latency, scan, trusted, or all"
             ));
         }
     };

@@ -1,8 +1,8 @@
 //! Zero-copy decoding for trusted local archives only.
 //!
 //! [`scan`] skips structural and field validation. It has no
-//! internal buffering, progress tracking or recovery. For untrusted or
-//! fragmented input use [`crate::LowLatency`] or [`crate::Replay`].
+//! internal buffering, progress tracking or recovery. Use
+//! [`crate::LowLatency`] to validate chunks or [`crate::scan`] to validate a complete slice.
 //!
 //! ```
 //! use lunary::trusted::{Message, scan};

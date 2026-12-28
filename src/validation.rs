@@ -6,7 +6,7 @@ use crate::{MessageRef, ParseError, Result};
 /// supported types. Neither guesses the feed revision from message timestamps.
 ///
 /// [Nasdaq's notice](https://www.nasdaqtrader.com/TraderNews.aspx?id=DTN2026-20)
-/// retires the old participant state. The default preserves historical replay.
+/// retires participant state `E`. The default still accepts it in historical files.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Validation {

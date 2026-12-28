@@ -1,14 +1,8 @@
-//! Independent Nasdaq TotalView-ITCH 5.0 (September 14, 2026) tests for
-//! LowLatency and Replay: wire vectors, field policy, error/prefix parity,
-//! backpressure bounds, cancellation, and clean worker shutdown.
+//! Independent Nasdaq TotalView-ITCH 5.0 vectors for LowLatency and scan.
+//! Check field validation, valid prefixes, error ordering and cancellation.
 use lunary::*;
 #[path = "../src/bench/wire.rs"]
 mod wire;
-use std::io::{self, Read};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 
 trait Wire {
     fn put(self, dst: &mut [u8]);
@@ -230,20 +224,6 @@ fn independent_vectors() -> Vec<(Vec<u8>, Message)> {
     pairs
 }
 
-struct ChunkReader<'a> {
-    data: &'a [u8],
-    step: usize,
-}
-
-impl Read for ChunkReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.data.len().min(buf.len()).min(self.step);
-        buf[..n].copy_from_slice(&self.data[..n]);
-        self.data = &self.data[n..];
-        Ok(n)
-    }
-}
-
 fn run_low_latency(data: &[u8], chunk: usize) -> (Vec<Message>, StreamResult<Progress>) {
     let mut parser = LowLatency::new();
     let mut records = Vec::new();
@@ -262,19 +242,17 @@ fn run_low_latency(data: &[u8], chunk: usize) -> (Vec<Message>, StreamResult<Pro
     (records, result)
 }
 
-fn run_replay(data: &[u8], workers: usize, step: usize) -> (Vec<Message>, StreamResult<Progress>) {
+fn run_scan(data: &[u8]) -> (Vec<Message>, StreamResult<Progress>) {
     let mut records = Vec::new();
-    let result = Replay::new(workers)
-        .unwrap()
-        .run(ChunkReader { data, step }, |m| {
-            records.push(m);
-            Ok(())
-        });
+    let result = scan(data, Validation::Compatible, |m| {
+        records.push(m.to_owned());
+        Ok(())
+    });
     (records, result)
 }
 
 #[test]
-fn all_23_independent_vectors_match_in_low_latency_and_replay() {
+fn all_23_independent_vectors_match_in_low_latency_and_scan() {
     let (frames, expected): (Vec<_>, Vec<_>) = independent_vectors().into_iter().unzip();
     let input = frames.concat();
     assert_eq!((expected.len(), input.len()), (23, 740));
@@ -308,15 +286,7 @@ fn all_23_independent_vectors_match_in_low_latency_and_replay() {
             "low-latency chunk {chunk}"
         );
     }
-    for workers in [1, 2, 4] {
-        for step in [1, 7, 13, 51, 740] {
-            assert_eq!(
-                run_replay(&input, workers, step),
-                (expected.clone(), Ok(expected_progress)),
-                "replay workers={workers} step={step}"
-            );
-        }
-    }
+    assert_eq!(run_scan(&input), (expected, Ok(expected_progress)));
 }
 
 #[test]
@@ -401,8 +371,8 @@ fn sept_2026_field_policy_matches_in_both_modes() {
             flipped[3..5].fill(0);
         }
         let ll = run_low_latency(&flipped, flipped.len());
-        let rp = run_replay(&flipped, 2, flipped.len());
-        assert_eq!(ll, rp, "locate check for {}", kind as char);
+        let scanned = run_scan(&flipped);
+        assert_eq!(ll, scanned, "locate check for {}", kind as char);
         assert_eq!(
             ll.1,
             Err(StreamError {
@@ -419,17 +389,14 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     k_ok[2 + 19..2 + 23].fill(0);
     k_ok[2 + 23] = b'C';
     k_ok[2 + 24..2 + 28].fill(0);
-    assert_eq!(
-        run_low_latency(&k_ok, k_ok.len()),
-        run_replay(&k_ok, 2, k_ok.len())
-    );
+    assert_eq!(run_low_latency(&k_ok, k_ok.len()), run_scan(&k_ok));
     assert!(run_low_latency(&k_ok, k_ok.len()).1.is_ok());
 
     let mut k_bad_time = k_ok.clone();
     k_bad_time[2 + 22] = 1;
     assert_eq!(
         run_low_latency(&k_bad_time, k_bad_time.len()),
-        run_replay(&k_bad_time, 2, k_bad_time.len())
+        run_scan(&k_bad_time)
     );
     assert!(matches!(
         run_low_latency(&k_bad_time, k_bad_time.len()).1,
@@ -445,7 +412,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     k_bad_price[2 + 27] = 1;
     assert_eq!(
         run_low_latency(&k_bad_price, k_bad_price.len()),
-        run_replay(&k_bad_price, 2, k_bad_price.len())
+        run_scan(&k_bad_price)
     );
     assert!(matches!(
         run_low_latency(&k_bad_price, k_bad_price.len()).1,
@@ -460,10 +427,10 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     for valid in b"AEWSD" {
         l[2 + 25] = *valid;
         assert!(run_low_latency(&l, l.len()).1.is_ok());
-        assert!(run_replay(&l, 2, l.len()).1.is_ok());
+        assert!(run_scan(&l).1.is_ok());
     }
     l[2 + 25] = b'X';
-    assert_eq!(run_low_latency(&l, l.len()), run_replay(&l, 2, l.len()));
+    assert_eq!(run_low_latency(&l, l.len()), run_scan(&l));
     assert!(matches!(
         run_low_latency(&l, l.len()).1,
         Err(StreamError {
@@ -480,7 +447,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     h[2 + 20] = b'X';
     let feed = [l, h, get(b'S')].concat();
     let live = run_low_latency(&feed, 1);
-    assert_eq!(live, run_replay(&feed, 2, 3));
+    assert_eq!(live, run_scan(&feed));
     assert!(live.1.is_ok());
     assert!(matches!(
         live.0.as_slice(),
@@ -497,15 +464,12 @@ fn sept_2026_field_policy_matches_in_both_modes() {
         r[2 + 19] = category;
         r[2 + 20] = b'N';
         r[2 + 31] = b'Z';
-        assert_eq!(run_low_latency(&r, r.len()), run_replay(&r, 2, r.len()));
+        assert_eq!(run_low_latency(&r, r.len()), run_scan(&r));
         assert!(run_low_latency(&r, r.len()).1.is_ok());
 
         let mut bad_fsi = r.clone();
         bad_fsi[2 + 20] = b' ';
-        assert_eq!(
-            run_low_latency(&bad_fsi, bad_fsi.len()),
-            run_replay(&bad_fsi, 2, bad_fsi.len())
-        );
+        assert_eq!(run_low_latency(&bad_fsi, bad_fsi.len()), run_scan(&bad_fsi));
         assert!(matches!(
             run_low_latency(&bad_fsi, bad_fsi.len()).1,
             Err(StreamError {
@@ -518,10 +482,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
 
         let mut bad_ipo = r.clone();
         bad_ipo[2 + 31] = b' ';
-        assert_eq!(
-            run_low_latency(&bad_ipo, bad_ipo.len()),
-            run_replay(&bad_ipo, 2, bad_ipo.len())
-        );
+        assert_eq!(run_low_latency(&bad_ipo, bad_ipo.len()), run_scan(&bad_ipo));
         assert!(matches!(
             run_low_latency(&bad_ipo, bad_ipo.len()).1,
             Err(StreamError {
@@ -534,15 +495,12 @@ fn sept_2026_field_policy_matches_in_both_modes() {
         r[2 + 19] = category;
         r[2 + 20] = b' ';
         r[2 + 31] = b' ';
-        assert_eq!(run_low_latency(&r, r.len()), run_replay(&r, 2, r.len()));
+        assert_eq!(run_low_latency(&r, r.len()), run_scan(&r));
         assert!(run_low_latency(&r, r.len()).1.is_ok());
 
         let mut bad_fsi = r.clone();
         bad_fsi[2 + 20] = b'N';
-        assert_eq!(
-            run_low_latency(&bad_fsi, bad_fsi.len()),
-            run_replay(&bad_fsi, 2, bad_fsi.len())
-        );
+        assert_eq!(run_low_latency(&bad_fsi, bad_fsi.len()), run_scan(&bad_fsi));
         assert!(matches!(
             run_low_latency(&bad_fsi, bad_fsi.len()).1,
             Err(StreamError {
@@ -555,10 +513,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
 
         let mut bad_ipo = r.clone();
         bad_ipo[2 + 31] = b'Z';
-        assert_eq!(
-            run_low_latency(&bad_ipo, bad_ipo.len()),
-            run_replay(&bad_ipo, 2, bad_ipo.len())
-        );
+        assert_eq!(run_low_latency(&bad_ipo, bad_ipo.len()), run_scan(&bad_ipo));
         assert!(matches!(
             run_low_latency(&bad_ipo, bad_ipo.len()).1,
             Err(StreamError {
@@ -571,13 +526,13 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     for &(fsi, ipo) in &[(b' ', b' '), (b'N', b'Z')] {
         r[2 + 20] = fsi;
         r[2 + 31] = ipo;
-        assert_eq!(run_low_latency(&r, r.len()), run_replay(&r, 2, r.len()));
+        assert_eq!(run_low_latency(&r, r.len()), run_scan(&r));
         assert!(run_low_latency(&r, r.len()).1.is_ok());
     }
     for &(fsi, ipo) in &[(b'N', b' '), (b' ', b'Z')] {
         r[2 + 20] = fsi;
         r[2 + 31] = ipo;
-        assert_eq!(run_low_latency(&r, r.len()), run_replay(&r, 2, r.len()));
+        assert_eq!(run_low_latency(&r, r.len()), run_scan(&r));
         assert!(matches!(
             run_low_latency(&r, r.len()).1,
             Err(StreamError {
@@ -592,7 +547,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
     a[2 + 32..2 + 36].copy_from_slice(&2_000_000_000u32.to_be_bytes());
     assert!(run_low_latency(&a, a.len()).1.is_ok());
     a[2 + 32..2 + 36].copy_from_slice(&2_000_000_001u32.to_be_bytes());
-    assert_eq!(run_low_latency(&a, a.len()), run_replay(&a, 2, a.len()));
+    assert_eq!(run_low_latency(&a, a.len()), run_scan(&a));
     assert!(matches!(
         run_low_latency(&a, a.len()).1,
         Err(StreamError {
@@ -603,7 +558,7 @@ fn sept_2026_field_policy_matches_in_both_modes() {
 
     let mut s = get(b'S');
     s[7..13].copy_from_slice(&86_400_000_000_000u64.to_be_bytes()[2..]);
-    assert_eq!(run_low_latency(&s, s.len()), run_replay(&s, 2, s.len()));
+    assert_eq!(run_low_latency(&s, s.len()), run_scan(&s));
     assert!(matches!(
         run_low_latency(&s, s.len()).1,
         Err(StreamError {
@@ -624,7 +579,7 @@ fn malformed_truncated_and_multi_block_errors_match_identically() {
 
     // Empty input.
     assert_eq!(run_low_latency(&[], 1), (vec![], Ok(Progress::default())));
-    assert_eq!(run_replay(&[], 2, 1), (vec![], Ok(Progress::default())));
+    assert_eq!(run_scan(&[]), (vec![], Ok(Progress::default())));
 
     // Every single malformed frame variant after a valid prefix and before a valid suffix.
     let mut bad_field = frames[0].clone();
@@ -649,15 +604,7 @@ fn malformed_truncated_and_multi_block_errors_match_identically() {
             good.len() as u64
         );
         assert_eq!(run_low_latency(&stream, 1), expected_ll);
-        for workers in [1, 2, 4] {
-            for step in [1, 17, stream.len()] {
-                assert_eq!(
-                    run_replay(&stream, workers, step),
-                    expected_ll,
-                    "workers={workers} step={step} bad={bad:?}"
-                );
-            }
-        }
+        assert_eq!(run_scan(&stream), expected_ll, "bad={bad:?}");
     }
 
     // All 717 non-empty partial cuts across all 23 message types.
@@ -666,8 +613,8 @@ fn malformed_truncated_and_multi_block_errors_match_identically() {
         for cut in 1..frame.len() {
             let stream = [&frames[0][..], &frame[..cut]].concat();
             let ll = run_low_latency(&stream, 1);
-            let rp = run_replay(&stream, 2, 7);
-            assert_eq!(ll, rp);
+            let scanned = run_scan(&stream);
+            assert_eq!(ll, scanned);
             assert_eq!(ll.0.len(), 1);
             let err = ll.1.unwrap_err();
             assert_eq!(err.offset, frames[0].len() as u64);
@@ -683,8 +630,8 @@ fn malformed_truncated_and_multi_block_errors_match_identically() {
     big.extend_from_slice(&bad_field);
     big.extend_from_slice(&good);
     let ll = run_low_latency(&big, 64 * 1024);
-    let rp = run_replay(&big, 4, 64 * 1024);
-    assert_eq!(ll, rp);
+    let scanned = run_scan(&big);
+    assert_eq!(ll, scanned);
     assert_eq!(ll.0.len(), 23 * 600);
     assert_eq!(
         ll.1,
@@ -716,17 +663,17 @@ fn callback_failure_matches_in_both_modes() {
             })
             .and_then(|()| parser.finish());
 
-        let mut rp_records = Vec::new();
-        let rp_res = Replay::new(4).unwrap().run(stream.as_slice(), |m| {
-            if rp_records.len() == stop_at {
+        let mut scan_records = Vec::new();
+        let scan_res = scan(&stream, Validation::Compatible, |m| {
+            if scan_records.len() == stop_at {
                 return Err(ParseError::InvalidArgument("stop".into()));
             }
-            rp_records.push(m);
+            scan_records.push(m.to_owned());
             Ok(())
         });
 
-        assert_eq!(ll_records, rp_records);
-        assert_eq!(ll_res, rp_res);
+        assert_eq!(ll_records, scan_records);
+        assert_eq!(ll_res, scan_res);
         assert_eq!(ll_records.len(), stop_at);
         let expected_offset: u64 = ll_records.iter().map(|m| m.frame_len() as u64).sum();
         assert_eq!(
@@ -737,168 +684,6 @@ fn callback_failure_matches_in_both_modes() {
             }
         );
     }
-}
-
-#[test]
-fn replay_retries_interrupted_and_reports_io_error_offset() {
-    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
-    struct FlakyReader {
-        chunks: Vec<io::Result<Vec<u8>>>,
-        idx: usize,
-    }
-    impl Read for FlakyReader {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            if self.idx >= self.chunks.len() {
-                return Ok(0);
-            }
-            let item = std::mem::replace(&mut self.chunks[self.idx], Ok(Vec::new()));
-            self.idx += 1;
-            match item {
-                Ok(bytes) => {
-                    buf[..bytes.len()].copy_from_slice(&bytes);
-                    Ok(bytes.len())
-                }
-                Err(e) => Err(e),
-            }
-        }
-    }
-
-    // Interrupted error must be retried seamlessly.
-    let reader = FlakyReader {
-        chunks: vec![
-            Ok(event[..5].to_vec()),
-            Err(io::Error::new(io::ErrorKind::Interrupted, "retry")),
-            Ok(event[5..].to_vec()),
-        ],
-        idx: 0,
-    };
-    let mut msgs = Vec::new();
-    let progress = Replay::new(2)
-        .unwrap()
-        .run(reader, |m| {
-            msgs.push(m);
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(msgs.len(), 1);
-    assert_eq!(
-        progress,
-        Progress {
-            messages: 1,
-            bytes: 14,
-        }
-    );
-
-    // Hard I/O error mid-frame delivers prefix and reports total received bytes.
-    let reader = FlakyReader {
-        chunks: vec![
-            Ok([&event[..], &event[..3]].concat()),
-            Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed")),
-        ],
-        idx: 0,
-    };
-    let mut msgs = Vec::new();
-    let err = Replay::new(2)
-        .unwrap()
-        .run(reader, |m| {
-            msgs.push(m);
-            Ok(())
-        })
-        .unwrap_err();
-    assert_eq!(msgs.len(), 1);
-    assert_eq!(err.offset, 17);
-    assert!(matches!(err.error, ParseError::Io(_)));
-}
-
-#[test]
-fn replay_bounds_read_ahead_and_cancels_infinite_input_cleanly() {
-    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
-    struct CountingRepeat {
-        unit: Vec<u8>,
-        offset: usize,
-        limit: usize,
-        read_bytes: Arc<AtomicUsize>,
-    }
-    impl Read for CountingRepeat {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let total = self.read_bytes.load(Ordering::SeqCst);
-            if total >= self.limit {
-                return Ok(0);
-            }
-            let n = buf.len().min(self.limit - total);
-            for dst in &mut buf[..n] {
-                *dst = self.unit[self.offset];
-                self.offset = (self.offset + 1) % self.unit.len();
-            }
-            self.read_bytes.fetch_add(n, Ordering::SeqCst);
-            Ok(n)
-        }
-    }
-
-    // 4 MiB stream with slow consumer: read-ahead must stay strictly bounded
-    // within (workers * 2 + 1) * (64 KiB + 52 B).
-    let workers = 2;
-    let max_window = (workers * 2 + 1) * (64 * 1024 + 52);
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    let reader = CountingRepeat {
-        unit: event.to_vec(),
-        offset: 0,
-        limit: 4 * 1024 * 1024 / 14 * 14,
-        read_bytes: read_bytes.clone(),
-    };
-    let mut delivered_bytes = 0usize;
-    let progress = Replay::new(workers)
-        .unwrap()
-        .run(reader, |m| {
-            let ahead = read_bytes
-                .load(Ordering::SeqCst)
-                .saturating_sub(delivered_bytes);
-            assert!(
-                ahead <= max_window,
-                "unbounded read-ahead: {ahead} > {max_window}"
-            );
-            delivered_bytes += m.frame_len();
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(progress.bytes as usize, delivered_bytes);
-
-    // Infinite stream cancelled mid-file stops within bounded read-ahead and
-    // leaves no leaked worker threads.
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    let infinite = CountingRepeat {
-        unit: event.to_vec(),
-        offset: 0,
-        limit: usize::MAX,
-        read_bytes: read_bytes.clone(),
-    };
-    let mut count = 0usize;
-    let err = Replay::new(4)
-        .unwrap()
-        .run(infinite, |_| {
-            if count == 100 {
-                return Err(ParseError::InvalidArgument("cancel".into()));
-            }
-            count += 1;
-            Ok(())
-        })
-        .unwrap_err();
-    assert_eq!(count, 100);
-    assert_eq!(err.offset, 1400);
-    let max_cancel_read = (4 * 2 + 1) * (64 * 1024 + 52);
-    assert!(
-        read_bytes.load(Ordering::SeqCst) <= max_cancel_read,
-        "read {} > {max_cancel_read}",
-        read_bytes.load(Ordering::SeqCst)
-    );
-    assert!(matches!(
-        Replay::new(0),
-        Err(ParseError::InvalidArgument(_))
-    ));
-    assert!(matches!(
-        Replay::new(33),
-        Err(ParseError::InvalidArgument(_))
-    ));
 }
 
 #[test]
@@ -942,7 +727,7 @@ fn appendix_codes_in_both_modes() {
             bytes: feed.len() as u64
         })
     );
-    assert_eq!(run_replay(&feed, 3, 127), expected);
+    assert_eq!(run_scan(&feed), expected);
 
     for (kind, pos, bad, field) in [
         (b'H', 21, &b"T1\0\0"[..], "reason"),
@@ -959,12 +744,12 @@ fn appendix_codes_in_both_modes() {
             }),
         );
         assert_eq!(run_low_latency(&frame, 2), failure);
-        assert_eq!(run_replay(&frame, 2, 3), failure);
+        assert_eq!(run_scan(&frame), failure);
     }
 }
 
 #[test]
-fn earliest_error_wins_over_later_invalid_header_or_io_failure() {
+fn earliest_error_wins_over_later_invalid_header() {
     let mut input = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O".repeat(5200);
     input[14 + 13] = b'X';
     input.extend_from_slice(&[0xff]);
@@ -979,21 +764,7 @@ fn earliest_error_wins_over_later_invalid_header_or_io_failure() {
             }
         })
     );
-    assert_eq!(run_replay(&input, 3, 65536), first);
-
-    struct Failure;
-    impl Read for Failure {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::other("later read failed"))
-        }
-    }
-    input.pop();
-    let mut actual = Vec::new();
-    let res = replay(input.as_slice().chain(Failure), |m| {
-        actual.push(m);
-        Ok(())
-    });
-    assert_eq!((actual, res), first);
+    assert_eq!(run_scan(&input), first);
 }
 
 #[test]
@@ -1006,118 +777,6 @@ fn benchmark_fixture_matches_the_independent_offsets() {
         frames.concat(),
         include_bytes!("data/mixed.itch").as_slice()
     );
-}
-
-#[test]
-fn sustained_malformed_input_and_slow_consumer_stay_bounded() {
-    struct CountingGen<F> {
-        read_bytes: Arc<AtomicUsize>,
-        limit: usize,
-        pos: usize,
-        fill: F,
-    }
-    impl<F: FnMut(usize) -> u8> Read for CountingGen<F> {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let total = self.read_bytes.load(Ordering::SeqCst);
-            if total >= self.limit {
-                return Ok(0);
-            }
-            let n = buf.len().min(self.limit - total);
-            for dst in &mut buf[..n] {
-                *dst = (self.fill)(self.pos);
-                self.pos += 1;
-            }
-            self.read_bytes.fetch_add(n, Ordering::SeqCst);
-            Ok(n)
-        }
-    }
-
-    // 1. 16 MiB of invalid headers (0xFF) delivered 1 byte per read: Replay must
-    // reject byte 0 on the very first read rather than filling 64 KiB first.
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    struct OneByteBad(Arc<AtomicUsize>);
-    impl Read for OneByteBad {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            buf[0] = 0xFF;
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(1)
-        }
-    }
-    let err = Replay::new(3)
-        .unwrap()
-        .run(OneByteBad(read_bytes.clone()), |_| Ok(()))
-        .unwrap_err();
-    assert_eq!(err.offset, 0);
-    assert!(matches!(err.error, ParseError::InvalidHeader { .. }));
-    assert_eq!(read_bytes.load(Ordering::SeqCst), 1);
-
-    // 1b. 16 MiB of invalid headers in 64 KiB reads: stops after the first read.
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    let reader = CountingGen {
-        read_bytes: read_bytes.clone(),
-        limit: 16 * 1024 * 1024,
-        pos: 0,
-        fill: |_| 0xFF,
-    };
-    let err = Replay::new(3).unwrap().run(reader, |_| Ok(())).unwrap_err();
-    assert_eq!(err.offset, 0);
-    assert!(matches!(err.error, ParseError::InvalidHeader { .. }));
-    assert!(
-        read_bytes.load(Ordering::SeqCst) <= 64 * 1024,
-        "read too much malformed input: {}",
-        read_bytes.load(Ordering::SeqCst)
-    );
-
-    // 2. 16 MiB of valid-framed messages with bad field codes: Replay reads at most one window.
-    let bad_event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01X";
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    let reader = CountingGen {
-        read_bytes: read_bytes.clone(),
-        limit: 16 * 1024 * 1024,
-        pos: 0,
-        fill: |i| bad_event[i % bad_event.len()],
-    };
-    let err = Replay::new(3).unwrap().run(reader, |_| Ok(())).unwrap_err();
-    assert_eq!(err.offset, 0);
-    assert_eq!(
-        err.error,
-        ParseError::InvalidField {
-            field: "event code",
-        }
-    );
-    let max_window = (3 * 2 + 1) * (64 * 1024 + 52);
-    assert!(
-        read_bytes.load(Ordering::SeqCst) <= max_window,
-        "read {} > {max_window}",
-        read_bytes.load(Ordering::SeqCst)
-    );
-
-    // 3. Extremely slow consumer over 1 MiB valid stream: read-ahead stays within one window.
-    let good_event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
-    let read_bytes = Arc::new(AtomicUsize::new(0));
-    let total_bytes = (1024 * 1024 / good_event.len()) * good_event.len();
-    let reader = CountingGen {
-        read_bytes: read_bytes.clone(),
-        limit: total_bytes,
-        pos: 0,
-        fill: |i| good_event[i % good_event.len()],
-    };
-    let mut delivered = 0usize;
-    let mut seen = 0usize;
-    let progress = Replay::new(2)
-        .unwrap()
-        .run(reader, |m| {
-            let ahead = read_bytes.load(Ordering::SeqCst).saturating_sub(delivered);
-            assert!(ahead <= (2 * 2 + 1) * (64 * 1024 + 52));
-            delivered += m.frame_len();
-            seen += 1;
-            if seen.is_multiple_of(10_000) {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(progress.bytes as usize, total_bytes);
 }
 
 #[test]
@@ -1140,21 +799,19 @@ fn multiple_simultaneous_errors_report_earliest_in_both_modes() {
             Ok(())
         })
         .unwrap_err();
-    let mut rp_seen = 0;
-    let rp_err = Replay::new(3)
-        .unwrap()
-        .run(stream.as_slice(), |_| {
-            if rp_seen == 1 {
-                return Err(ParseError::InvalidArgument("early stop".into()));
-            }
-            rp_seen += 1;
-            Ok(())
-        })
-        .unwrap_err();
-    assert_eq!((ll_seen, &ll_err), (rp_seen, &rp_err));
+    let mut scan_seen = 0;
+    let scan_err = scan(&stream, Validation::Compatible, |_| {
+        if scan_seen == 1 {
+            return Err(ParseError::InvalidArgument("early stop".into()));
+        }
+        scan_seen += 1;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!((ll_seen, &ll_err), (scan_seen, &scan_err));
     assert_eq!(ll_seen, 1);
     assert_eq!(
-        rp_err,
+        scan_err,
         StreamError {
             offset: 14,
             error: ParseError::InvalidArgument("early stop".into()),
@@ -1168,8 +825,8 @@ fn multiple_simultaneous_errors_report_earliest_in_both_modes() {
     multi[block1_pos..block1_pos + 14].copy_from_slice(&bad_ts);
     multi.extend_from_slice(&[0xFF, 0xFF, b'S']);
     let ll = run_low_latency(&multi, 64 * 1024);
-    let rp = run_replay(&multi, 3, 64 * 1024);
-    assert_eq!(ll, rp);
+    let scanned = run_scan(&multi);
+    assert_eq!(ll, scanned);
     assert_eq!(ll.0.len(), 1);
     assert_eq!(
         ll.1,
@@ -1193,14 +850,14 @@ fn all_six_types_absent_from_archive_slices_cover_every_code_and_bound() {
     };
     let assert_ok = |frame: &[u8]| {
         let ll = run_low_latency(frame, 3);
-        let rp = run_replay(frame, 2, 5);
-        assert_eq!(ll, rp);
+        let scanned = run_scan(frame);
+        assert_eq!(ll, scanned);
         assert!(ll.1.is_ok(), "expected ok for type {}", frame[2] as char);
     };
     let assert_field_err = |frame: &[u8], field: &'static str| {
         let ll = run_low_latency(frame, 3);
-        let rp = run_replay(frame, 2, 5);
-        assert_eq!(ll, rp);
+        let scanned = run_scan(frame);
+        assert_eq!(ll, scanned);
         assert_eq!(
             ll.1,
             Err(StreamError {

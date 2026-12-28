@@ -17,14 +17,22 @@ fn modes_reject_malformed_empty_and_unknown_modes() {
     let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
     for data in [&[][..], &[0, 1, b'S'], &[&event[..], &event[..2]].concat()] {
         std::fs::write(path.join("feed"), data).unwrap();
-        for mode in ["low-latency", "replay", "all"] {
+        for mode in ["low-latency", "scan", "all"] {
             let out = bench(path, &["feed", mode]);
             assert_eq!(out.status.code(), Some(1), "{mode} {data:?}");
         }
     }
     // Misleading legacy aliases must be rejected explicitly.
     std::fs::write(path.join("feed"), event).unwrap();
-    for legacy in ["simple", "adaptive", "worksteal", "simd", "spsc", "fuzzing"] {
+    for legacy in [
+        "replay",
+        "simple",
+        "adaptive",
+        "worksteal",
+        "simd",
+        "spsc",
+        "fuzzing",
+    ] {
         let out = bench(path, &["feed", legacy]);
         assert_eq!(out.status.code(), Some(1), "legacy alias {legacy}");
     }
@@ -35,14 +43,24 @@ fn one_output_document_per_invocation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     std::fs::write(path.join("feed"), b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O").unwrap();
-    for mode in ["low-latency", "replay", "all"] {
+    for mode in ["low-latency", "scan", "all"] {
         let out = bench(path, &["feed", mode, "--json", "-i", "2", "-w", "1"]);
         assert!(out.status.success(), "{out:?}");
         let content = std::fs::read(path.join("results.json")).unwrap();
         let doc: serde_json::Value = serde_json::from_slice(&content).unwrap();
         assert_eq!(doc["iterations"], 2);
         assert_eq!(doc["warmup_iterations"], 1);
-        assert_eq!(doc["results"][0]["messages"], 1);
+        let rows = doc["results"].as_array().unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        if mode == "all" {
+            assert_eq!(names, ["low-latency", "scan"]);
+        } else {
+            assert_eq!(names, [mode]);
+        }
+        assert!(rows.iter().all(|row| row["messages"] == 1));
         assert!(!bench(path, &["feed", mode, "--json"]).status.success());
         assert_eq!(std::fs::read(path.join("results.json")).unwrap(), content);
         std::fs::remove_file(path.join("results.json")).unwrap();
@@ -95,13 +113,13 @@ fn cap_ends_on_a_frame_boundary_but_physical_truncation_fails() {
         bench(path, &["feed", "low-latency", "1"]).status.code(),
         Some(1)
     );
-    assert_eq!(bench(path, &["feed", "replay", "1"]).status.code(), Some(1));
+    assert_eq!(bench(path, &["feed", "scan", "1"]).status.code(), Some(1));
     let mut bad_at_cap = event.repeat((1 << 20) / event.len());
     bad_at_cap.extend_from_slice(b"\0\rS");
     bad_at_cap.extend_from_slice(&[0; 12]);
     std::fs::write(path.join("feed"), &bad_at_cap).unwrap();
     assert!(!bench(path, &["feed", "low-latency", "1"]).status.success());
-    assert!(!bench(path, &["feed", "replay", "1"]).status.success());
+    assert!(!bench(path, &["feed", "scan", "1"]).status.success());
 }
 
 #[test]
@@ -112,7 +130,7 @@ fn explicit_mode_preserves_the_sample_limit() {
     std::fs::write(path.join("feed"), event.repeat(75_000)).unwrap();
     let expected = format!("Parsed {} messages", (1 << 20) / event.len());
     for args in [
-        &["--mode", "replay", "feed", "1"][..],
+        &["--mode", "scan", "feed", "1"][..],
         &["--input", "feed", "--mode", "low-latency", "1"],
         &["feed", "--mode", "all", "1"],
     ] {
@@ -167,7 +185,7 @@ fn cli_rejects_invalid_field_values_in_all_modes() {
     let path = dir.path();
     let bad_event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01X";
     std::fs::write(path.join("feed"), bad_event).unwrap();
-    for mode in ["all", "low-latency", "replay"] {
+    for mode in ["all", "low-latency", "scan"] {
         let out = bench(path, &["feed", mode]);
         assert_eq!(out.status.code(), Some(1), "{mode}");
     }
@@ -249,6 +267,7 @@ fn trusted_is_explicit_and_skips_invalid_fields() {
         &["feed"][..],
         &["feed", "all"],
         &["feed", "low-latency", "--no-validate"],
+        &["feed", "scan", "--no-validate"],
         &["feed", "--selective"],
         &["feed", "trusted", "1"],
     ] {

@@ -324,7 +324,7 @@ fn consumer_unwind_does_not_commit_a_partial_packet() {
 
 #[test]
 fn current_feed_policy_rejects_legacy_state_before_delivery() {
-    use lunary::{LowLatency, MessageRef, Replay, Validation};
+    use lunary::{LowLatency, MessageRef, Validation};
     let mut last = FEED;
     while last[2] != b'L' {
         last = &last[2 + last[1] as usize..];
@@ -365,10 +365,7 @@ fn current_feed_policy_rejects_legacy_state_before_delivery() {
         );
         assert_eq!(count, 1);
     }
-    let result = Replay::new(2)
-        .unwrap()
-        .with_validation(Validation::Current)
-        .run(frames.as_slice(), |_| Ok(()));
+    let result = lunary::scan(&frames, Validation::Current, |_| Ok(()));
     assert_eq!(
         result.unwrap_err(),
         StreamError {

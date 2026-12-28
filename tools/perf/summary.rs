@@ -32,7 +32,7 @@ fn report(csv: &str, n: usize) -> String {
         "mode,pairs,base_million_s,candidate_million_s,candidate_min,candidate_max,median_change_pct,lower95_pct,upper95_pct,wins\n",
     );
     let mut input = None;
-    for mode in ["borrowed", "owned", "replay"] {
+    for mode in ["borrowed", "owned"] {
         let mut base = vec![];
         let mut candidate = vec![];
         let mut deltas = vec![];
@@ -91,7 +91,7 @@ mod tests {
     use super::*;
     fn sample() -> String {
         let mut csv = String::from("mode,round,build,bytes,messages,elapsed_ns\n");
-        for m in ["borrowed", "owned", "replay"] {
+        for m in ["borrowed", "owned"] {
             for r in 1..=6 {
                 let mut rows = [("baseline", 2000), ("candidate", 1000)];
                 if r % 2 == 0 {
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(
             x.matches("5.0000,10.0000,10.0000,10.0000,100.000,100.000,100.000,6")
                 .count(),
-            3
+            2
         );
     }
     #[test]

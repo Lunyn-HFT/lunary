@@ -5,7 +5,7 @@ rust-version = "1.93"
 authors = ["Lunyn <contact@lunyn.com>"]
 edition = "2024"
 license = "AGPL-3.0-or-later"
-description = "Safe Rust decoder for Nasdaq TotalView-ITCH 5.0 with validated streaming, ordered replay and MoldUDP64 sequence checks."
+description = "Safe Rust decoder for Nasdaq TotalView-ITCH 5.0 with validated streaming, archive scanning and MoldUDP64 sequence checks."
 readme = "README.md"
 include = [
     "/src/**/*.rs", "/examples/*.rs", "/tests/*.rs", "/tests/data/mixed.itch",

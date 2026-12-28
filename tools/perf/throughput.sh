@@ -40,7 +40,7 @@ done
 rustc --edition 2024 -O tools/perf/summary.rs -o "$tmp/summary"
 (cd "$tmp" && sha256sum baseline candidate summary) > "$out/binaries.sha256"
 echo 'mode,round,build,bytes,messages,elapsed_ns' > "$out/passes.csv"
-for mode in borrowed owned replay; do
+for mode in borrowed owned; do
     for ((i=1;i<=rounds;i++)); do
         order=(baseline candidate)
         if ((i%2==0)); then order=(candidate baseline); fi

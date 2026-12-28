@@ -4,29 +4,7 @@
 mod wire;
 
 use libfuzzer_sys::fuzz_target;
-use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, Replay, StreamResult};
-use std::io::{self, Read};
-
-struct FragmentReader<'a> {
-    data: &'a [u8],
-    step: usize,
-    interrupt_every: usize,
-    calls: usize,
-}
-
-impl Read for FragmentReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.calls += 1;
-        if self.interrupt_every != 0 && self.calls.is_multiple_of(self.interrupt_every) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "fuzz retry"));
-        }
-        let n = self.data.len().min(buf.len()).min(self.step);
-        buf[..n].copy_from_slice(&self.data[..n]);
-        self.data = &self.data[n..];
-        Ok(n)
-    }
-}
-
+use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, StreamResult};
 fn parse_low_latency(
     data: &[u8],
     chunk: usize,
@@ -117,33 +95,18 @@ fuzz_target!(|raw: &[u8]| {
         }
     }
 
-    // 3. Differential check against Replay (arbitrary workers, short reads, EINTR).
-    let workers = 1 + usize::from((selector >> 6) % 3);
-    let reader = FragmentReader {
-        data,
-        step: chunk_a,
-        interrupt_every: if selector & 1 == 0 { 0 } else { 5 },
-        calls: 0,
-    };
-    let mut replayed = Vec::new();
-    let replay_res = Replay::new(workers).unwrap().run(reader, |m| {
-        replayed.push(m);
-        Ok(())
-    });
-    assert_eq!((replayed, replay_res), (records.clone(), result.clone()));
-
-    // 4. Differential early callback cancellation when at least one record exists.
+    // 3. Differential early callback cancellation when at least one record exists.
     if !records.is_empty() {
         let stop_at = usize::from(selector) % records.len();
         let ll_cancel = parse_low_latency(data, chunk_a, Some(stop_at));
-        let mut rp_records = Vec::new();
-        let rp_cancel = Replay::new(workers).unwrap().run(data, |m| {
-            if rp_records.len() == stop_at {
+        let mut scan_records = Vec::new();
+        let scan_cancel = lunary::scan(data, lunary::Validation::Compatible, |m| {
+            if scan_records.len() == stop_at {
                 return Err(ParseError::InvalidArgument("fuzz cancel".into()));
             }
-            rp_records.push(m);
+            scan_records.push(m.to_owned());
             Ok(())
         });
-        assert_eq!((rp_records, rp_cancel), ll_cancel);
+        assert_eq!((scan_records, scan_cancel), ll_cancel);
     }
 });

@@ -30,7 +30,7 @@ fn full_fixture_matches_the_independent_wire_checksum() {
                 assert_eq!(&fields[4..6], ["740", "23"]);
                 *counts.entry(fields[2]).or_insert(0) += 1;
             }
-            for mode in ["LowLatency", "Trusted", "Replay"] {
+            for mode in ["LowLatency", "Trusted", "Scan"] {
                 assert_eq!(counts[mode], 10);
             }
             assert!(counts.values().all(|&n| n == 10));

@@ -6,7 +6,7 @@ mod fields;
 #[path = "../../../../src/bench/wire.rs"]
 mod wire;
 
-use lunary::{LowLatency, MessageRef, Replay, trusted};
+use lunary::{LowLatency, MessageRef, Validation, scan, trusted};
 use std::{fs::File, io, sync::Barrier, thread, time::Instant};
 
 const ROUNDS: usize = 10;
@@ -27,7 +27,7 @@ impl Digest {
 #[derive(Clone, Copy)]
 enum Mode {
     LowLatency,
-    Replay(Option<usize>),
+    Scan,
     Trusted,
 }
 
@@ -46,14 +46,12 @@ fn pass(data: &[u8], mode: Mode) -> Digest {
             let a = p.finish().unwrap();
             assert_eq!((a.messages, a.bytes), (d.n, data.len() as u64));
         }
-        Mode::Replay(workers) => {
-            let p = workers.map_or_else(Replay::default, |n| Replay::new(n).unwrap());
-            let a = p
-                .run(data, |m| {
-                    d.add(fields::owned(m));
-                    Ok(())
-                })
-                .unwrap();
+        Mode::Scan => {
+            let a = scan(data, Validation::Compatible, |m| {
+                d.add(fields::borrowed(m));
+                Ok(())
+            })
+            .unwrap();
             assert_eq!((a.messages, a.bytes), (d.n, data.len() as u64));
         }
         Mode::Trusted => trusted::scan(data, |f| d.add(fields::lazy(f))),
@@ -140,23 +138,19 @@ fn parallel(parts: &[Part<'_>], mode: Mode) -> u128 {
 }
 
 fn throughput(data: &[u8], expected: Digest, parts: &[Part<'_>], cpus: usize) {
-    let workers = cpus.saturating_sub(1).clamp(1, 32);
     let mut modes = vec![
         ("LowLatency", Mode::LowLatency, 1),
-        ("Replay", Mode::Replay(None), 1),
+        ("Scan", Mode::Scan, 1),
         ("Trusted", Mode::Trusted, 1),
     ];
     if parts.len() > 1 {
         modes.extend([
             ("LowLatency-sharded", Mode::LowLatency, parts.len()),
-            ("Replay-scaled", Mode::Replay(Some(workers)), 1),
+            ("Scan-sharded", Mode::Scan, parts.len()),
             ("Trusted-sharded", Mode::Trusted, parts.len()),
         ]);
     }
-    eprintln!(
-        "available CPUs={cpus}, default replay workers={}, scaled replay workers={workers}",
-        cpus.min(3)
-    );
+    eprintln!("available CPUs={cpus}");
     for (i, (b, d)) in parts.iter().enumerate() {
         eprintln!(
             "range {i}: {} bytes, {} messages, checksum {:016x}",
@@ -287,18 +281,13 @@ mod tests {
         let (expected, parts) = prepare(&data, 8).unwrap();
         assert_eq!(parts.len(), 8);
         assert_eq!(expected.n, 2300);
-        parallel(&parts, Mode::LowLatency);
-        parallel(&parts, Mode::Trusted);
+
         assert_eq!(
             parts.iter().map(|(b, _)| b.len()).sum::<usize>(),
             data.len()
         );
-        for mode in [
-            Mode::LowLatency,
-            Mode::Trusted,
-            Mode::Replay(Some(3)),
-            Mode::Replay(Some(7)),
-        ] {
+        for mode in [Mode::LowLatency, Mode::Trusted, Mode::Scan] {
+            parallel(&parts, mode);
             assert_eq!(pass(&data, mode), expected);
             for &(bytes, digest) in &parts {
                 assert_eq!(pass(bytes, mode), digest);

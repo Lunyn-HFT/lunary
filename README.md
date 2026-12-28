@@ -1,73 +1,27 @@
 # Lunary
 
-Lunary decodes all 23 Nasdaq TotalView-ITCH 5.0 message types in safe Rust. Field validation is on by default. The default library has no third-party runtime dependencies and requires Rust 1.93 or newer.
+Lunary is a safe Rust parser for all 23 Nasdaq TotalView-ITCH 5.0 message types. It requires Rust 1.93 or newer and has no runtime dependencies by default.
 
-| Input | API |
-|---|---|
-| One body starting at its type byte | `MessageRef::decode` |
-| A complete slice of length-prefixed frames | `scan` with an explicit validation policy |
-| Arbitrary chunks of length-prefixed frames | `LowLatency::push` and `finish` |
-| A finite reader, with ordered delivery from parallel workers | `Replay::run` |
-| Trusted local archives with known framing and no validation | [`trusted::scan`](docs/trusted.md) |
-| One downstream MoldUDP64 payload per call | `moldudp64::Session` |
+- **LowLatency** validates incoming bytes and delivers each message as soon as it is complete.
+- **[`scan`](examples/local_scan.rs)** validates a complete slice in order. Records borrow directly from the input.
+- **[Trusted](docs/trusted.md)** skips validation for previously verified archives. Malformed input can panic or produce incorrect results.
 
-## Read a stream
+## Quickstart
 
-Each decompressed frame starts with a two-byte big-endian body length. Callbacks borrow records. Use `to_owned()` to keep a record and `finish()` to detect a truncated tail.
-
-```rust
-use lunary::{LowLatency, MessageRef, StreamError};
-
-fn count_adds(input: &[u8]) -> Result<u64, StreamError> {
-    let mut parser = LowLatency::new();
-    let mut adds = 0;
-    for part in input.chunks(4096) {
-        parser.push(part, |message| {
-            if matches!(message, MessageRef::AddOrder(_) | MessageRef::AddOrderWithMpid(_)) {
-                adds += 1;
-            }
-            Ok(())
-        })?;
-    }
-    parser.finish()?;
-    Ok(adds)
-}
-```
-
-A failed stream can already have delivered earlier records. A rejected packet delivers none. A failed packet callback can leave external writes behind. Read [delivery and recovery](docs/delivery.md) before choosing a validation policy or retrying.
-
-## Read a local file
-
-Use buffered `LowLatency` for a single pass over a large uncompressed file. If you already have the complete frame sequence in memory, `scan` borrows it directly. The callback can keep borrowed records for the lifetime of that slice. Both paths validate before delivery and stop at the first failure.
+Count `AddOrder` messages and sum their shares in the bundled sample.
 
 ```sh
-cargo run --release --example local_scan -- DAY.itch
-cargo run --release --example local_scan -- DAY.itch --preload
+cargo run --release --example local_scan -- tests/data/mixed.itch
 ```
 
-The example counts all records and sums type A shares. The second command allocates memory for the whole input. For repeated scans in your application, load the bytes once and reuse them.
+Pass an uncompressed ITCH file in place of the sample. Add `--preload` to load the file once and use `scan`. See [delivery and recovery](docs/delivery.md) for error handling and MoldUDP64.
 
-### Trusted mode for local archives
+## Throughput
 
-Use this mode only when all frames are complete and their lengths and layouts are already known to be correct. It skips validation and recovery. Malformed input can panic or silently return wrong values. The default and `all` still run only validated modes.
+![Full decode in millions of messages per second. With eight independent ranges, Trusted peaked at 571.90 and LowLatency at 271.63. On one thread, Trusted reached 96.52, scan 68.15 and LowLatency 55.69.](docs/lunarybench.png)
 
-```sh
-cargo run --release --bin itch-bench -- --mode trusted --input DAY.itch
-cargo run --release --bin itch-bench -- --mode trusted --input DAY.itch --selective
-```
-
-The first command reads every field. The second reads timestamps alone. Both include file I/O. See [the design and API](docs/trusted.md) for borrowed access from Rust.
-
-## Verify a revision
-
-Run `bash tools/verify.sh` from a clean Linux checkout. The [verification guide](docs/verification/README.md) covers synthetic tests and optional historical comparisons. See [migration notes](CHANGELOG.md) for changes since 0.3.1 and [benchmark methodology](docs/benchmarks.md) for performance comparisons.
-
-## Historical benchmark
-
-The original [benchmark study](https://lunyn.com/benchmarks/) measured one memory-mapped 2019 session. The chart predates this candidate. Its timings cannot establish live feed latency or serve as a matched comparison with a new harness.
-
-<a href="https://lunyn.com/benchmarks/"><img src="https://lunyn.com/lunarybench.png?" alt="Historical Lunary benchmark on October 2019 data" width="1280"></a>
+Each pass decoded every field in the [same Nasdaq session](docs/verification/10302019.txt) from memory. The [eight-thread runs](tools/perf/session/src/main.rs) processed independent ranges. The separate `scan` benchmark converted each record to an owned message. LowLatency and Trusted used borrowed records.
 
 ## License
 
-AGPL-3.0-or-later. See [LICENSE](LICENSE).
+[AGPL-3.0-or-later](LICENSE)
