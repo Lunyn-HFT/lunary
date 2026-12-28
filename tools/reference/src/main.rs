@@ -5,7 +5,7 @@ mod itch5_check;
 mod wire;
 
 use itchy::{Body, CrossType, MessageStream, Side};
-use lunary::{LowLatency, Message as M, ParseError};
+use lunary::{LowLatency, Message as M, ParseError, StreamError, expected_length};
 use std::io::{self, Read};
 
 fn side(s: Side) -> char {
@@ -164,20 +164,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut parser = LowLatency::new();
     let mut buf = vec![0; 64 * 1024];
     let mut orders = 0u64;
+    let mut counts = [0u64; 256];
+    let mut legacy = 0u64;
+    let mut offset = 0u64;
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
         }
-        parser.push(&buf[..n], |msg| {
+        let mut tag = None;
+        let result = parser.push(&buf[..n], |msg| {
+            tag = Some(msg.msg_type());
             let actual = msg.to_owned();
             let mut raw = [0; 52];
             let frame = &mut raw[..actual.frame_len()];
             reference.read_exact(frame)?;
-            if usize::from(u16::from_be_bytes([frame[0], frame[1]])) + 2 != frame.len()
-                || !wire::matches(&actual, &frame[2..])
-                || !itch5_check::matches(&actual, frame)
-            {
+            if usize::from(u16::from_be_bytes([frame[0], frame[1]])) + 2 != frame.len() {
+                return Err(ParseError::StateError {
+                    reason: "wire length mismatch",
+                });
+            }
+            if let Some(field) = wire::mismatch(&actual, &frame[2..]) {
+                return Err(ParseError::InvalidField {field});
+            }
+            if !itch5_check::matches(&actual, frame) {
                 return Err(ParseError::StateError {
                     reason: "itch5 mismatch",
                 });
@@ -190,13 +200,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 orders += 1;
             }
+            if matches!(&actual, M::MarketParticipantPosition(p) if p.market_participant_state == 'E')
+            {
+                legacy += 1;
+            }
+            counts[actual.msg_type() as usize] += 1;
+            offset += frame.len() as u64;
+            tag = None;
             Ok(())
+        });
+        result.map_err(|e: StreamError| {
+            let kind = tag.map_or_else(|| "unavailable".to_string(), |b| char::from(b).to_string());
+            format!("{} (type {kind}, matched bytes {offset})", e)
         })?;
     }
-    let progress = parser.finish()?;
+    let progress = parser.finish().map_err(|e| e.to_string())?;
+    assert_eq!(offset, progress.bytes);
+    assert_eq!(counts.iter().sum::<u64>(), progress.messages);
     if progress.messages == 0 || reference.read(&mut [0])? != 0 {
         return Err("empty input or excess reference data".into());
     }
+    println!("tag,body_bytes,itch5,itchy");
+    for tag in 0u8..=255 {
+        if let Some(len) = expected_length(tag) {
+            let count = counts[tag as usize];
+            let second = if b"AFECXDUPQB".contains(&tag) {
+                count.to_string()
+            } else {
+                "N/A".to_string()
+            };
+            println!("{},{len},{count},{second}", char::from(tag));
+        }
+    }
+    println!("historical participant state E: {legacy}");
     println!(
         "{} bytes, {} itch5 comparisons, {} itchy order/trade comparisons",
         progress.bytes, progress.messages, orders

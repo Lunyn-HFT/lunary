@@ -97,7 +97,7 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
                 reason: "invalid reference length",
             })?;
     expected.read_exact(body)?;
-    if MessageRef::decode(body)?.to_owned() != actual || !wire::matches(&actual, body) {
+    if MessageRef::decode(body)?.to_owned() != actual || wire::mismatch(&actual, body).is_some() {
         return Err(ParseError::StateError {
             reason: "content or order differs",
         });

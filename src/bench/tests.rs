@@ -94,15 +94,15 @@ fn reference_checks_every_wire_byte_of_all_message_types() {
         let body = &input[2..2 + size];
         let message = lunary::MessageRef::decode(body).unwrap().to_owned();
         types.insert(body[0]);
-        assert!(super::driver::wire::matches(&message, body));
-        assert!(!super::driver::wire::matches(&message, &body[..size - 1]));
+        assert!(super::driver::wire::mismatch(&message, body).is_none());
+        assert!(super::driver::wire::mismatch(&message, &body[..size - 1]).is_some());
 
         // Mutate the reference only. Do not decode it again for the comparison.
         let mut changed = body.to_vec();
         for pos in 0..size {
             changed[pos] ^= 1;
             assert!(
-                !super::driver::wire::matches(&message, &changed),
+                super::driver::wire::mismatch(&message, &changed).is_some(),
                 "unchecked byte {pos} in message {}",
                 body[0] as char
             );

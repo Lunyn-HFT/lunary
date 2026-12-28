@@ -2,6 +2,8 @@
 //! LowLatency and Replay: wire vectors, field policy, error/prefix parity,
 //! backpressure bounds, cancellation, and clean worker shutdown.
 use lunary::*;
+#[path = "../src/bench/wire.rs"]
+mod wire;
 use std::io::{self, Read};
 use std::sync::{
     Arc,
@@ -346,7 +348,13 @@ fn validated_decoders_match_separate_validation_for_every_single_byte_body_chang
             let original = frame[pos];
             for value in 0..=u8::MAX {
                 frame[pos] = value;
-                let expected = MessageRef::decode_raw(&frame[2..]).and_then(|msg| {
+                let raw = MessageRef::decode_raw(&frame[2..]);
+                if pos > 2 {
+                    assert!(raw.is_ok(), "changing a field cannot break framing");
+                }
+                let expected = raw.and_then(|msg| {
+                    // Verify explicit wire offsets even when policy rejects the message.
+                    assert_eq!(wire::mismatch(&msg.to_owned(), &frame[2..]), None);
                     msg.validate()?;
                     Ok(msg.to_owned())
                 });
