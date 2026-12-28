@@ -21,9 +21,11 @@ sources() {
   } | LC_ALL=C sort -z | xargs -0 sha256sum
 }
 sources > "$out/sources.sha256"
-cargo build --locked --release --example verify_day
-cargo build --locked --release --manifest-path tools/reference/Cargo.toml
-bin="$CARGO_TARGET_DIR/release"
+# Pin both builds to the host so the paths below match Cargo's output.
+host=$(rustc --print host-tuple)
+cargo build --locked --release --target "$host" --example verify_day
+cargo build --locked --release --target "$host" --manifest-path tools/reference/Cargo.toml
+bin="$CARGO_TARGET_DIR/$host/release"
 sha256sum "$bin/examples/verify_day" "$bin/lunary-reference" | sed 's!  .*/!  !' > "$out/binaries.sha256"
 sha256sum < "$input" > "$out/input.sha256"
 "$bin/examples/verify_day" < "$input" > "$out/archive.txt" 2>&1 || { cat "$out/archive.txt" >&2; exit 1; }

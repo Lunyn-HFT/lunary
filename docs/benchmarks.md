@@ -1,14 +1,16 @@
 # Benchmark protocol
 
-Compare the same validated output on the same host with identical compiler flags, input and harness. From a Linux checkout choose a baseline commit, a fresh output directory and a sample of complete uncompressed frames that fits in memory. [Check full sessions](verification/README.md) before sampling. Record dates, digests and the frame selection rule. Cover multiple market periods before generalizing.
+Compare the same validated output on the same host with identical compiler flags, input and harness. From a Linux checkout choose a baseline commit (`BASE` defaults to `origin/main`), a fresh output directory and a sample of complete uncompressed frames that fits in memory. [Check full sessions](verification/README.md) before sampling. Record dates, digests and the frame selection rule. Cover multiple market periods before generalizing.
 
 ## Full-pass throughput
 
 ```bash
-BASE=$(git rev-parse origin/main)
-bash tools/perf/throughput.sh "$BASE" sample.itch rates
-(cd rates && sha256sum -c SHA256SUMS)
-sha256sum -c rates/sources.sha256
+(
+  set -euo pipefail
+  bash tools/perf/throughput.sh "${BASE:-origin/main}" sample.itch rates
+  (cd rates && sha256sum -c SHA256SUMS)
+  sha256sum -c rates/sources.sha256
+)
 ```
 
 Both builds use `rustc --edition 2024 -O` and default features. Each process preloads the sample, checks typed fields against wire offsets outside timing, warms twice and times one complete pass. The default is 20 alternating pairs. Streaming uses 1,024-byte pushes and consumes borrowed or owned messages. Ordered replay includes startup, batching and shutdown of three workers.
@@ -20,11 +22,14 @@ Keep `passes.csv`. The summary reports rates, paired wins and the median percent
 Choose an available logical CPU. Each observation times one `LowLatency::push` including callbacks. A push can emit zero or many messages. The rate here includes measurement overhead.
 
 ```bash
-bash tools/perf/build.sh "$BASE" latency
-for chunk in 64 1024; do
-  bash tools/perf/check.sh latency sample.itch --cpu 3 --rounds 12 \
-    --samples 1000000 --chunk "$chunk" --gate-tail --output "latency/$chunk.json"
-done
+(
+  set -euo pipefail
+  bash tools/perf/build.sh "${BASE:-origin/main}" latency
+  for chunk in 64 1024; do
+    bash tools/perf/check.sh latency sample.itch --cpu 3 --rounds 12 \
+      --samples 1000000 --chunk "$chunk" --gate-tail --output "latency/$chunk.json"
+  done
+)
 ```
 
 Keep the raw runs, nearest-rank percentiles, maximum and count of pushes at or above 1 ms. CI flags a median paired rate loss over 15% or p99 increase over 25% when at least 80% of pairs worsen. The optional tail gate uses a 50% p99.99 increase and requires a million pushes per run. Smaller regressions can pass.

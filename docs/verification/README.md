@@ -45,10 +45,9 @@ Filter an authorized capture to one downstream flow. Set `SESSION` and `NEXT` fr
 
 ```bash
 set -euo pipefail
-cargo build --locked --release --example verify_capture
 tshark -n -r "$CAPTURE" -Y "${FLOW:?select one flow}" -T fields \
   -e frame.number -e udp.length -e udp.payload |
-  ./target/release/examples/verify_capture "$SESSION" "$NEXT"
+  cargo run --quiet --locked --release --example verify_capture -- "$SESSION" "$NEXT"
 ```
 
 Check capture drops, filter exclusions and the expected end separately. A partial capture can pass with `end_marker=false`. Synthetic packets cannot establish live receiver behavior.

@@ -4,8 +4,10 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 revision=$(git -C "$root" rev-parse --verify HEAD)
 clean() {
-    [[ $(git -C "$root" rev-parse HEAD) == "$revision" ]] &&
-        [[ -z $(git -C "$root" status --porcelain --untracked-files=normal) ]] ||
+    local head status
+    head=$(git -C "$root" rev-parse --verify HEAD) || exit 1
+    status=$(git -C "$root" status --porcelain --untracked-files=normal) || exit 1
+    [[ "$head" == "$revision" && -z "$status" ]] ||
         { echo 'Use a clean, unchanged checkout for a commit-specific result.' >&2; exit 1; }
 }
 clean

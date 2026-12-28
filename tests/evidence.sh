@@ -31,15 +31,16 @@ if bash tools/reference/day.sh tests/data/mixed.itch "$tmp/partial" >/dev/null 2
 fi
 test ! -e "$tmp/partial/SHA256SUMS"
 
-cargo build --release --locked --example verify_capture
-capture="${CARGO_TARGET_DIR:-target}/release/examples/verify_capture"
+capture() {
+    cargo run --quiet --release --locked --example verify_capture -- "$@"
+}
 session=0123456789
 header=30313233343536373839
 printf '1\t42\t%s00000000000000010001000c53000000000000000000004f\n' "$header" > "$tmp/packet"
 printf '3\t28\t%s0000000000000002ffff\n' "$header" >> "$tmp/packet"
-"$capture" "$session" 1 < "$tmp/packet" |
+capture "$session" 1 < "$tmp/packet" |
     grep -Fx 'packets=2 messages=1 heartbeats=0 next=2 end_marker=true'
-if "$capture" "$session" 2 < "$tmp/packet" >/dev/null 2>&1; then
+if capture "$session" 2 < "$tmp/packet" >/dev/null 2>&1; then
     echo 'Wrong starting sequence passed' >&2
     exit 1
 fi
