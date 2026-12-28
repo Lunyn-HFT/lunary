@@ -27,6 +27,12 @@ jobs:
 
       - name: Run checks
         run: bash tests/check.sh
+      - name: Check the full-session benchmark on synthetic frames
+        working-directory: tools/perf/session
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
 
   memory-safety:
     runs-on: ubuntu-latest

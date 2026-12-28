@@ -1,0 +1,11 @@
+[package]
+name = "lunary-session"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[dependencies]
+lunary = { path = "../../.." }
+memmap2 = "0.9.9"
+tempfile = "3.24"

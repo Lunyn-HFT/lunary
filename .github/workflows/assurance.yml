@@ -24,7 +24,7 @@ jobs:
           tar xzf audit.tgz
           audit="$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit"
           cd "$GITHUB_WORKSPACE"
-          for lock in Cargo.lock fuzz/Cargo.lock tools/reference/Cargo.lock; do
+          for lock in Cargo.lock fuzz/Cargo.lock tools/reference/Cargo.lock tools/perf/session/Cargo.lock; do
             "$audit" audit --deny warnings --file "$lock"
           done
 

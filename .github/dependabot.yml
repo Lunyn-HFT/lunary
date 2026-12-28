@@ -9,5 +9,6 @@ updates:
       - /
       - /fuzz
       - /tools/reference
+      - /tools/perf/session
     schedule:
       interval: weekly
