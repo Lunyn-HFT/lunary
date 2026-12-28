@@ -4,10 +4,11 @@
 //! Choose [`Validation::Current`] to reject it on a current feed.
 //!
 //! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
+//! Use [`scan`] for a complete slice of frames already in memory.
 //! Use [`replay`] / [`Replay`] for finite [`std::io::Read`] sources that can be read
 //! ahead without waiting for a callback.
 //!
-//! The input to both modes is a sequence of two-byte big-endian lengths and
+//! Each of these accepts a sequence of two-byte big-endian lengths and
 //! ITCH bodies. Call [`LowLatency::finish`] at EOF to detect a truncated tail.
 //! Use [`MessageRef::decode`] for a single unframed body. Use [`moldudp64::Session`]
 //! to check downstream UDP datagrams. Feed gap recovery and order-book consistency belong to the caller.
@@ -41,8 +42,8 @@
 //! A stream delivers a valid prefix and stops at the first error. A packet
 //! passes structural and field checks before any consumer runs. Checks do
 //! not detect every changed value, authenticate a sender or establish that an
-//! archive is complete. [`MessageRef::decode_raw`] is the explicit exception
-//! to field validation. Use it only when the application supplies those rules.
+//! archive is complete. [`MessageRef::decode_raw`] skips field validation.
+//! [`trusted`] assumes correct framing and skips field checks for local archives.
 
 mod concurrent;
 /// Parse failures and field diagnostics.
@@ -53,6 +54,7 @@ pub mod messages;
 pub mod moldudp64;
 mod replay;
 mod stream;
+pub mod trusted;
 mod validation;
 pub use validation::Validation;
 
@@ -72,4 +74,4 @@ pub use messages::{
     SystemEventRef, ToOwnedMessage, TradeMessage, TradeRef, expected_length,
 };
 pub use replay::{Replay, replay};
-pub use stream::{LowLatency, Progress, StreamError, StreamResult};
+pub use stream::{LowLatency, Progress, StreamError, StreamResult, scan};

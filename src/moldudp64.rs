@@ -7,7 +7,7 @@
 //! No packets are queued or retransmitted here.
 //!
 //! [Nasdaq MoldUDP64]: https://nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf
-use crate::{MessageRef, StreamError, Validation, frame};
+use crate::{MessageRef, StreamError, Validation, scan};
 use std::fmt;
 
 const HEADER: usize = 20;
@@ -382,23 +382,15 @@ impl Session {
             u16::MAX => Ok(Packet::End),
             _ => {
                 // Each datagram is self-contained. Never carry a partial frame.
-                let mut rest = frames;
                 let mut actual = 0u64;
-                while !rest.is_empty() {
-                    let invalid = |error| {
-                        InvalidFrame(StreamError {
-                            offset: (frames.len() - rest.len()) as u64,
-                            error,
-                        })
-                    };
-                    let body = frame::first(rest).map_err(invalid)?;
-                    let msg = MessageRef::decode_frame_body(body, self.policy).map_err(invalid)?;
+                scan(frames, self.policy, |msg| {
                     if actual < u64::from(count) {
                         stage(msg);
                     }
                     actual += 1;
-                    rest = &rest[2 + body.len()..];
-                }
+                    Ok(())
+                })
+                .map_err(InvalidFrame)?;
                 if actual != u64::from(count) {
                     return Err(CountMismatch {
                         declared: count,

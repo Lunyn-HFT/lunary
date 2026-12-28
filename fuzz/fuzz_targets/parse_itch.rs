@@ -72,6 +72,14 @@ fuzz_target!(|raw: &[u8]| {
         (records.clone(), result.clone())
     );
 
+    let mut scanned = Vec::new();
+    let scan_result = lunary::scan(data, lunary::Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
+        Ok(())
+    });
+    assert_eq!(scanned, records);
+    assert_eq!(scan_result, result);
+
     // 2. Check every delivered body, including the prefix before an error.
     // Keep field validation separate from the fused streaming decoder here.
     let mut off = 0;

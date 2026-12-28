@@ -105,16 +105,42 @@ fn cap_ends_on_a_frame_boundary_but_physical_truncation_fails() {
 }
 
 #[test]
+fn explicit_mode_preserves_the_sample_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let event = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+    std::fs::write(path.join("feed"), event.repeat(75_000)).unwrap();
+    let expected = format!("Parsed {} messages", (1 << 20) / event.len());
+    for args in [
+        &["--mode", "replay", "feed", "1"][..],
+        &["--input", "feed", "--mode", "low-latency", "1"],
+        &["feed", "--mode", "all", "1"],
+    ] {
+        let out = bench(path, args);
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(&expected));
+    }
+    let out = bench(path, &["--mode", "trusted", "feed", "1"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("complete archive"));
+}
+
+#[test]
 fn existing_output_is_reported_before_decoding() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     std::fs::write(path.join("feed"), [0xff]).unwrap();
     for (flag, name) in [("--json", "results.json"), ("--csv", "results.csv")] {
         std::fs::write(path.join(name), b"keep").unwrap();
-        let out = bench(path, &["feed", flag]);
-        assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
-        assert_eq!(std::fs::read(path.join(name)).unwrap(), b"keep");
+        for args in [&["feed", flag][..], &["feed", "trusted", flag]] {
+            let out = bench(path, args);
+            assert_eq!(out.status.code(), Some(1));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(name),
+                "{out:?}"
+            );
+            assert_eq!(std::fs::read(path.join(name)).unwrap(), b"keep");
+        }
     }
 }
 
@@ -211,4 +237,61 @@ fn cli_handles_non_utf8_filenames_without_panicking() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn trusted_is_explicit_and_skips_invalid_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let event = b"\0\x0cS\0\0\0\x01\xff\xff\xff\xff\xff\xff?";
+    std::fs::write(path.join("feed"), event).unwrap();
+    for args in [
+        &["feed"][..],
+        &["feed", "all"],
+        &["feed", "low-latency", "--no-validate"],
+        &["feed", "--selective"],
+        &["feed", "trusted", "1"],
+    ] {
+        assert!(!bench(path, args).status.success());
+    }
+    let out = bench(path, &["--mode", "trusted", "--input", "feed", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("results.json")).unwrap()).unwrap();
+    assert_eq!(doc["results"][0]["name"], "trusted");
+    assert_eq!(doc["results"][0]["messages"], 1);
+    let out = bench(path, &["feed", "trusted", "--selective"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("trusted-timestamp"));
+    std::fs::write(path.join("feed"), &event[..13]).unwrap();
+    assert!(!bench(path, &["feed", "trusted"]).status.success());
+}
+
+#[test]
+fn trusted_carries_a_split_prefix_across_file_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    // Put exactly one length byte at the end of the 1 MiB buffer.
+    let mut cancel = [0u8; 25];
+    cancel[1] = 23;
+    cancel[2] = b'X';
+    let mut data = cancel.repeat(13);
+    let events = ((1 << 20) - 1 - data.len()) / 14;
+    data.extend_from_slice(&b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O".repeat(events));
+    assert_eq!(data.len(), (1 << 20) - 1);
+    data.extend_from_slice(include_bytes!("data/mixed.itch"));
+    let mut expected = 0u64;
+    let mut count = 0;
+    lunary::trusted::scan(&data, |m| {
+        expected = expected.rotate_left(11).wrapping_add(m.timestamp());
+        count += 1;
+    });
+    std::fs::write(path.join("feed"), data).unwrap();
+    let out = bench(
+        path,
+        &["feed", "trusted", "--selective", "--iterations", "2"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("Parsed {count} messages")));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("{expected:016x}")));
 }

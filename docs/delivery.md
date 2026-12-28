@@ -11,6 +11,8 @@ Both policies check framing, timestamps and supported [ITCH 5.0](https://assets.
 
 `LowLatency` stops on the first error. Earlier callbacks may have succeeded. Discard the failed stream. Call `finish()` at clean EOF to check the final fragment. `Replay` reads ahead into bounded batches and delivers owned records in order. Use it for a finite reader that can reach EOF without waiting for a callback.
 
+`scan` starts at byte zero of the supplied slice. A partial tail is an error even if earlier records were delivered. When scanning a slice taken from the middle of an archive, start at a known frame boundary and add its file offset to any reported offset. Use `LowLatency` across arbitrary read boundaries.
+
 Persist each successful write with the **next frame boundary** in decompressed bytes. Include the two-byte length prefix when counting. Use `Message::frame_len()` for owned records. Restart a fresh decoder at the saved boundary, using the same input and policy.
 
 A frame or callback error reports the start of that frame. A reader error reports bytes received, possibly inside a frame. For example, if 17 bytes arrived and a 14-byte frame was committed, restart at **14**. Neither the reader position nor the diagnostic offset alone is a safe checkpoint. Check decompression errors separately.

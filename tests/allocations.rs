@@ -1,7 +1,7 @@
 //! Proves three properties simultaneously:
 //! 1. Downstream crates can define their own `#[global_allocator]` even when
 //!    building `lunary` with `--all-features`.
-//! 2. `LowLatency` performs zero heap allocations while decoding.
+//! 2. `LowLatency`, `scan` and `trusted::scan` perform zero heap allocations while decoding.
 //! 3. `Replay` performs strictly `< 0.01` heap allocations per message (even
 //!    with a 14-byte-at-a-time fragmented reader) and keeps peak live heap
 //!    memory bounded independent of input size.
@@ -92,6 +92,26 @@ fn low_latency_zero_allocs_and_replay_strict_ratio_and_peak_memory() {
     assert_eq!(count, 11_500);
     assert_eq!(progress.messages, 11_500);
     assert_eq!(ll_allocs, 0, "LowLatency must not heap-allocate");
+
+    let before = ALLOCS.load(Ordering::SeqCst);
+    let mut scanned = 0;
+    let result = lunary::scan(&small, lunary::Validation::Compatible, |msg| {
+        scanned += u64::from(msg.msg_type() != 0);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), before, "scan allocated");
+    assert_eq!(result, progress);
+    assert_eq!(scanned, count);
+
+    let before = ALLOCS.load(Ordering::SeqCst);
+    let mut borrowed = 0;
+    lunary::trusted::scan(&small, |frame| {
+        std::hint::black_box(frame.message());
+        borrowed += 1;
+    });
+    assert_eq!(ALLOCS.load(Ordering::SeqCst), before, "trusted allocated");
+    assert_eq!(borrowed, count);
 
     // 2. Replay contiguous: enforce strictly < 0.01 allocations/message and < 6 MiB peak heap.
     let max_peak_heap = 6 * 1024 * 1024;

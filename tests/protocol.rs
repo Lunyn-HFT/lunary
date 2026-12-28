@@ -91,6 +91,27 @@ fn replay_keeps_validation_when_slots_are_reused() {
     data.extend(legacy);
     data.extend(frame_for(b'S'));
 
+    let mut scanned = 0;
+    let failure = scan(&data, Validation::Current, |_| {
+        scanned += 1;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(scanned, 10_000);
+    assert_eq!(failure.offset, offset);
+    assert_eq!(
+        failure.error,
+        ParseError::InvalidField {
+            field: "market participant state"
+        }
+    );
+    assert_eq!(
+        scan(&data, Validation::Compatible, |_| Ok(()))
+            .unwrap()
+            .messages,
+        10_002
+    );
+
     let replay = Replay::new(2).unwrap();
     let progress = replay.run(data.as_slice(), |_| Ok(())).unwrap();
     assert_eq!(progress.messages, 10_002);
@@ -430,5 +451,48 @@ fn complete_and_fragmented_inputs_preserve_the_first_prefix_error() {
         let err = parser.push(&data, |_| unreachable!()).unwrap_err();
         assert!(matches!(err.error, ParseError::InvalidHeader { .. }));
         assert_eq!(err.offset, 0);
+    }
+}
+
+#[test]
+fn stock_validation_matches_scalar_for_all_adjacent_pairs() {
+    let mut frame = frame_for(b'A');
+    let body = &mut frame[2..];
+    // Cover borrow and carry propagation into each adjacent lane.
+    for i in 0..7 {
+        body[24..32].fill(b'Z');
+        for pair in 0..=u16::MAX {
+            body[24 + i..26 + i].copy_from_slice(&pair.to_be_bytes());
+            let expected = body[24].is_ascii_graphic()
+                && body[24..32].iter().all(|v| (b' '..=b'~').contains(v));
+            assert_eq!(
+                MessageRef::decode(body).is_ok(),
+                expected,
+                "pair {pair} at {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn framed_prefix_errors_are_independent_of_body_availability() {
+    let mut data = [0u8; 257];
+    for len in 0..=u8::MAX {
+        for kind in 0..=u8::MAX {
+            data[1] = len;
+            data[2] = kind;
+            if expected_length(kind) == Some(usize::from(len)) {
+                continue;
+            }
+            let mut stream = LowLatency::new();
+            let prefix = stream
+                .push(&data[..3], |_| panic!("invalid frame delivered"))
+                .unwrap_err();
+            let all = scan(&data, Validation::Compatible, |_| {
+                panic!("invalid frame delivered")
+            })
+            .unwrap_err();
+            assert_eq!(prefix, all, "type {kind}, length {len}");
+        }
     }
 }

@@ -31,6 +31,12 @@ fn compare(data: &[u8], label: &str, index: usize) -> Observation {
         streaming(data.chunks(1)),
         "{label} {index}, one byte pushes"
     );
+    let mut scanned = Vec::new();
+    let result = lunary::scan(data, lunary::Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
+        Ok(())
+    });
+    assert_eq!(first, (scanned, result), "{label} {index}, scan");
     assert_eq!(first, replay(data), "{label} {index}, replay");
     first
 }

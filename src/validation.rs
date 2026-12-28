@@ -49,7 +49,16 @@ fn text(bytes: &[u8], field: &'static str) -> Result<()> {
 }
 #[inline]
 fn stock(bytes: &[u8; 8]) -> Result<()> {
-    text(bytes, "stock")
+    // Printable ASCII is 0x20..=0x7e. Test all eight bytes together.
+    // In order of increasing significance, valid bytes cannot carry or borrow
+    // across lanes. At the first invalid byte, the high bit is set in x for
+    // 0x80..=0xff, in the difference below 0x20, or in the sum at 0x7f.
+    let x = u64::from_ne_bytes(*bytes);
+    let outside = x | x.wrapping_sub(0x2020_2020_2020_2020) | x.wrapping_add(0x0101_0101_0101_0101);
+    check(
+        bytes[0] != b' ' && outside & 0x8080_8080_8080_8080 == 0,
+        "stock",
+    )
 }
 #[inline]
 fn prices(values: &[u32]) -> Result<()> {
@@ -196,18 +205,18 @@ impl MessageRef<'_> {
             }
             Self::CrossTrade(m) => {
                 stock(m.stock)?;
-                check("OCH".contains(m.cross_type), "cross type")?;
+                check(matches!(m.cross_type, 'O' | 'C' | 'H'), "cross type")?;
                 prices(&[m.cross_price])
             }
             Self::NetOrderImbalance(m) => {
                 stock(m.stock)?;
                 check(
-                    "BSNOP".contains(m.imbalance_direction),
+                    matches!(m.imbalance_direction, 'B' | 'S' | 'N' | 'O' | 'P'),
                     "imbalance direction",
                 )?;
-                check("OCHA".contains(m.cross_type), "cross type")?;
+                check(matches!(m.cross_type, 'O' | 'C' | 'H' | 'A'), "cross type")?;
                 check(
-                    "L123456789ABC ".contains(m.price_variation_indicator),
+                    matches!(m.price_variation_indicator, 'L' | '1'..='9' | 'A'..='C' | ' '),
                     "price variation",
                 )?;
                 prices(&[m.far_price, m.near_price, m.current_reference_price])

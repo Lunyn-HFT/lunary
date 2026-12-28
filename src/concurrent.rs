@@ -1,7 +1,7 @@
 //! Bounded FIFO worker pool used by [`crate::Replay`]. Each accepted job owns
 //! a private reply channel of capacity one so a worker never blocks waiting for
 //! another job or for the caller to drain a shared output queue.
-use crate::{LowLatency, Message, ParseError, Result, StreamError, Validation};
+use crate::{Message, ParseError, Result, StreamError, Validation, scan};
 use std::{
     collections::VecDeque,
     io,
@@ -32,14 +32,11 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn decode(&mut self, policy: Validation) {
-        let mut parser = LowLatency::with_validation(policy);
-        self.batch.error = parser
-            .push(&self.input[..self.len], |msg| {
-                self.batch.messages.push(msg.to_owned());
-                Ok(())
-            })
-            .and_then(|_| parser.finish())
-            .err();
+        self.batch.error = scan(&self.input[..self.len], policy, |msg| {
+            self.batch.messages.push(msg.to_owned());
+            Ok(())
+        })
+        .err();
     }
 }
 

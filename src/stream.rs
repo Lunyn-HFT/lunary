@@ -1,4 +1,4 @@
-//! Incremental decoding and bounded file replay share one state machine.
+//! Incremental and complete-slice decoding of length-prefixed frames.
 use crate::{MessageRef, ParseError, Result, Validation, frame, messages::MAX_FRAME};
 use std::fmt;
 
@@ -139,8 +139,19 @@ impl LowLatency {
         emit: &mut impl FnMut(MessageRef<'_>) -> Result<()>,
     ) -> Result<()> {
         while !data.is_empty() {
-            let input = if self.used == 0 {
-                data
+            let body = if self.used == 0 {
+                match frame::split_for_decode(data) {
+                    Ok((body, rest)) => {
+                        data = rest;
+                        body
+                    }
+                    Err(ParseError::TruncatedMessage { .. }) => {
+                        self.scratch[..data.len()].copy_from_slice(data);
+                        self.used = data.len();
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 // Complete the prefix first, then copy at most the missing body.
                 let end = if self.used < 2 {
@@ -152,36 +163,27 @@ impl LowLatency {
                 self.scratch[self.used..self.used + take].copy_from_slice(&data[..take]);
                 self.used += take;
                 data = &data[take..];
-                &self.scratch[..self.used]
-            };
-            let body = match frame::first(input) {
-                Ok(body) => body,
-                Err(ParseError::TruncatedMessage { .. }) => {
-                    if self.used == 0 {
-                        self.scratch[..data.len()].copy_from_slice(data);
-                        self.used = data.len();
-                        break;
+                let input = &self.scratch[..self.used];
+                match frame::first(input) {
+                    Ok(body) => {
+                        self.used = 0;
+                        body
                     }
-                    continue;
+                    Err(ParseError::TruncatedMessage { .. }) => continue,
+                    Err(error) => return Err(error),
                 }
-                Err(e) => return Err(e),
             };
             let len = body.len() + 2;
-            let bytes =
-                self.progress
-                    .bytes
-                    .checked_add(len as u64)
-                    .ok_or(ParseError::StateError {
-                        reason: "stream offset overflow",
-                    })?;
+            let Some(bytes) = self.progress.bytes.checked_add(len as u64) else {
+                // Preserve prefix errors even at the stream offset limit.
+                frame::check_prefix(body.len(), body.first().copied())?;
+                return Err(ParseError::StateError {
+                    reason: "stream offset overflow",
+                });
+            };
             emit(MessageRef::decode_frame_body(body, self.policy)?)?;
             self.progress.bytes = bytes;
             self.progress.messages += 1;
-            if self.used == 0 {
-                data = &data[len..];
-            } else {
-                self.used = 0;
-            }
         }
         Ok(())
     }
@@ -199,4 +201,44 @@ impl LowLatency {
         }
         Ok(self.progress)
     }
+}
+
+/// Validate and deliver all frames in a complete slice in order.
+/// Each record borrows from the input and can be retained while the input lives.
+/// On error, the offset points to the first byte of the failing frame.
+/// A partial final frame is an error. For fragmented input use [LowLatency].
+///
+/// ```
+/// use lunary::{scan, Validation};
+/// let frame = b"\x00\x0cS\x00\x00\x00\x01\x00\x00\x00\x00\x00\x01O";
+/// let mut records = Vec::new();
+/// let progress = scan(frame, Validation::Current, |record| {
+///     records.push(record);
+///     Ok(())
+/// })?;
+/// assert_eq!(progress.messages, 1);
+/// assert_eq!(records[0].timestamp(), 1);
+/// # Ok::<(), lunary::StreamError>(())
+/// ```
+pub fn scan<'a>(
+    mut input: &'a [u8],
+    policy: Validation,
+    mut emit: impl FnMut(MessageRef<'a>) -> Result<()>,
+) -> StreamResult<Progress> {
+    let total = input.len();
+    let mut messages = 0;
+    while !input.is_empty() {
+        let offset = (total - input.len()) as u64;
+        let (body, rest) =
+            frame::split_for_decode(input).map_err(|error| StreamError { offset, error })?;
+        MessageRef::decode_frame_body(body, policy)
+            .and_then(&mut emit)
+            .map_err(|error| StreamError { offset, error })?;
+        input = rest;
+        messages += 1;
+    }
+    Ok(Progress {
+        messages,
+        bytes: total as u64,
+    })
 }

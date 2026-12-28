@@ -4,6 +4,7 @@ pub mod config;
 mod driver;
 #[cfg(test)]
 mod tests;
+mod trusted;
 mod utils;
 
 use config::{CliArgs, Mode, OutputFormat};
@@ -120,12 +121,7 @@ pub(crate) fn digest_validated(mut file: File, size: u64, limit: u64) -> BenchRe
 }
 
 pub fn run(args: CliArgs) -> BenchResult<()> {
-    let modes: &[&str] = match args.mode {
-        Mode::LowLatency => &["low-latency"],
-        Mode::Replay => &["replay"],
-        Mode::All => &["low-latency", "replay"],
-    };
-    if !args.validate && modes.len() > 1 {
+    if !args.validate && args.mode == Mode::All {
         return Err("comparisons require ordered validation".into());
     }
     // Check even dangling symlinks before scanning the input. create_new below
@@ -137,6 +133,12 @@ pub fn run(args: CliArgs) -> BenchResult<()> {
             Err(e) => return Err(format!("{output}: {e}")),
         }
     }
+    let modes: &[&str] = match args.mode {
+        Mode::LowLatency => &["low-latency"],
+        Mode::Replay => &["replay"],
+        Mode::Trusted => return trusted::run(&args),
+        Mode::All => &["low-latency", "replay"],
+    };
     let (probe, identity) = open_regular(&args.path)?;
     if identity.size == 0 {
         return Err("empty ITCH input".into());
@@ -214,8 +216,13 @@ fn summarize<'a>(name: &'a str, messages: u64, times_ms: &mut [f64]) -> Row<'a> 
 
 fn print_results(rows: &[Row<'_>], config: &CliArgs, bytes: u64) -> BenchResult<()> {
     let Some(output) = config.output_format.filename() else {
+        let delivery = if config.mode == Mode::Trusted {
+            "borrowed, trusted archive, validation off, file I/O included"
+        } else {
+            "owned message delivery"
+        };
         println!(
-            "{} iterations, {} warmup, {bytes} bytes, owned message delivery",
+            "{} iterations, {} warmup, {bytes} bytes, {delivery}",
             config.iterations, config.warmup_iterations
         );
         for (name, n, ms, mps, _) in rows {
