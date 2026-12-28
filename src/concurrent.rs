@@ -1,12 +1,12 @@
-//! Bounded FIFO worker pool used by [`crate::Replay`]. Each accepted job owns
-//! a private reply channel of capacity one so a worker never blocks waiting for
-//! another job or for the caller to drain a shared output queue.
+//! Bounded FIFO worker pool for ordered replay. Assign jobs round-robin and
+//! consume replies in that same order. Each worker has a single producer
+//! and enough reply capacity for all its outstanding jobs.
 use crate::{Message, ParseError, Result, StreamError, Validation, scan};
 use std::{
     collections::VecDeque,
     io,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -40,15 +40,12 @@ impl Slot {
     }
 }
 
-struct Job {
-    slot: Slot,
-    reply: SyncSender<Slot>,
-}
-
 pub(crate) struct Pool {
-    sender: Option<SyncSender<Job>>,
+    senders: Vec<SyncSender<Slot>>,
+    replies: Vec<Receiver<Slot>>,
     workers: Vec<JoinHandle<()>>,
-    replies: VecDeque<(usize, Receiver<Slot>)>,
+    sizes: VecDeque<usize>,
+    next: usize,
     cancelled: Arc<AtomicBool>,
     bytes: usize,
     capacity: usize,
@@ -81,37 +78,37 @@ impl Pool {
                 "expected 1..={MAX_WORKERS} workers and 1..={MAX_JOBS} jobs"
             )));
         }
-        let (sender, rx) = mpsc::sync_channel::<Job>(capacity);
-        let rx = Arc::new(Mutex::new(rx));
+        // Outstanding jobs are a contiguous part of the round-robin sequence.
+        // No worker can hold more than this many even when the caller stops.
+        let depth = capacity.div_ceil(workers);
         let cancelled = Arc::new(AtomicBool::new(false));
         // Construct before spawning so Drop joins already-started workers on partial failure.
         let mut pool = Self {
-            sender: Some(sender),
+            senders: Vec::with_capacity(workers),
+            next: 0,
             workers: Vec::with_capacity(workers),
-            replies: VecDeque::with_capacity(capacity),
+            replies: Vec::with_capacity(workers),
+            sizes: VecDeque::with_capacity(capacity),
             cancelled: cancelled.clone(),
             bytes: 0,
             capacity,
         };
         for _ in 0..workers {
-            let rx = rx.clone();
+            let (tx, rx) = mpsc::sync_channel::<Slot>(depth);
+            let (reply, out) = mpsc::sync_channel(depth);
+            pool.senders.push(tx);
+            pool.replies.push(out);
             let decode = decode.clone();
             let cancelled = cancelled.clone();
             let task = Box::new(move || {
-                loop {
-                    let job = {
-                        let Ok(guard) = rx.lock() else { break };
-                        guard.recv()
-                    };
-                    let Ok(Job { mut slot, reply }) = job else {
-                        break;
-                    };
+                while let Ok(mut slot) = rx.recv() {
                     if cancelled.load(Ordering::Relaxed) {
                         break;
                     }
                     decode(&mut slot);
-                    // Private capacity-one channel: never blocks.
-                    let _ = reply.send(slot);
+                    if reply.send(slot).is_err() {
+                        break;
+                    }
                 }
             });
             pool.workers.push(spawn(task)?);
@@ -120,12 +117,12 @@ impl Pool {
     }
 
     pub(crate) fn outstanding(&self) -> usize {
-        self.replies.len()
+        self.sizes.len()
     }
 
     pub(crate) fn enqueue(&mut self, slot: Slot) -> Result<()> {
         let size = slot.len;
-        if self.replies.len() >= self.capacity {
+        if self.sizes.len() >= self.capacity {
             return Err(ParseError::StateError {
                 reason: "worker queue full",
             });
@@ -135,29 +132,28 @@ impl Pool {
                 reason: "worker input budget exceeded",
             });
         }
-        let (reply, rx) = mpsc::sync_channel(1);
-        self.sender
-            .as_ref()
-            .ok_or_else(failed)?
-            .send(Job { slot, reply })
-            .map_err(|_| failed())?;
-        self.replies.push_back((size, rx));
+        let worker = (self.next + self.sizes.len()) % self.replies.len();
+        let tx = self.senders.get(worker).ok_or_else(failed)?;
+        // A disconnected worker lost an earlier job. Report that failure
+        // through receive(), after draining all older replies in order.
+        let _ = tx.send(slot);
+        self.sizes.push_back(size);
         self.bytes += size;
         Ok(())
     }
 
     pub(crate) fn receive(&mut self) -> Result<Slot> {
-        let (_, rx) = self.replies.front().ok_or(ParseError::StateError {
+        let size = self.sizes.pop_front().ok_or(ParseError::StateError {
             reason: "no outstanding job",
         })?;
-        let slot = rx.recv().ok();
-        let (size, _) = self.replies.pop_front().ok_or_else(failed)?;
+        let slot = self.replies[self.next].recv().ok();
+        self.next = (self.next + 1) % self.replies.len();
         self.bytes -= size;
         slot.ok_or_else(failed)
     }
 
     pub(crate) fn join(&mut self) -> Result<()> {
-        drop(self.sender.take());
+        self.senders.clear();
         let mut result = Ok(());
         for worker in self.workers.drain(..) {
             if worker.join().is_err() {
@@ -180,7 +176,7 @@ impl Drop for Pool {
 mod tests {
     use super::*;
     use std::sync::{
-        Barrier,
+        Barrier, Mutex,
         atomic::{AtomicUsize, Ordering},
     };
 
@@ -285,6 +281,32 @@ mod tests {
     }
 
     #[test]
+    fn uneven_queue_depth_wraps_and_can_join_before_draining() {
+        let mut pool = Pool::new(3, 5, Validation::Compatible).unwrap();
+        for id in 0..5 {
+            pool.enqueue(slot_for(event(id))).unwrap();
+        }
+        for id in 0..12 {
+            let slot = pool.receive().unwrap();
+            assert!(matches!(
+                slot.batch.messages.as_slice(),
+                [Message::SystemEvent(m)] if m.tracking_number == id
+            ));
+            pool.enqueue(slot_for(event(id + 5))).unwrap();
+        }
+        assert_eq!(pool.outstanding(), 5);
+        pool.join().unwrap();
+        for id in 12..17 {
+            let slot = pool.receive().unwrap();
+            assert!(matches!(
+                slot.batch.messages.as_slice(),
+                [Message::SystemEvent(m)] if m.tracking_number == id
+            ));
+        }
+        assert_eq!(pool.outstanding(), 0);
+    }
+
+    #[test]
     fn worker_panic_surfaces_clean_error_and_joins_other_workers() {
         let mut pool = Pool::start_with(
             2,
@@ -302,6 +324,10 @@ mod tests {
 
         pool.enqueue(slot_for(event(1))).unwrap();
         pool.enqueue(slot_for(event(2))).unwrap();
+        // The failed worker can already be disconnected when its next job
+        // is submitted. Its missing reply must not hide the first result.
+        pool.enqueue(slot_for(event(3))).unwrap();
+        pool.enqueue(slot_for(event(4))).unwrap();
         let first = pool.receive().unwrap();
         assert_eq!(first.batch.messages.len(), 1);
         assert_eq!(pool.receive().err(), Some(failed()));

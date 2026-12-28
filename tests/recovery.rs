@@ -173,3 +173,41 @@ fn every_packet_callback_can_fail_and_retry_with_idempotent_writes() {
     }
     println!("23 lost acknowledgements retried without duplicate stored records");
 }
+
+#[test]
+fn callback_error_precedes_a_later_decode_error_after_slot_reuse() {
+    // More than two windows with three workers. Fail near the end of a
+    // mixed-length batch, before a bad frame that the worker has already seen.
+    let prior = DATA.repeat(1200);
+    let mut input = prior.clone();
+    input.extend_from_slice(DATA);
+    input.extend_from_slice(&[0, 12, b'?']);
+    let messages = expected();
+    let prefix_count = 1200 * messages.len();
+    for stop in [0, 1, 11, messages.len() - 1, messages.len()] {
+        let mut calls = 0;
+        let failed = Replay::new(3)
+            .unwrap()
+            .run(input.as_slice(), |message| {
+                assert_eq!(message, messages[calls % messages.len()]);
+                if calls == prefix_count + stop {
+                    return Err(ParseError::Io("consumer".into()));
+                }
+                calls += 1;
+                Ok(())
+            })
+            .unwrap_err();
+        let offset = prior.len()
+            + messages[..stop]
+                .iter()
+                .map(Message::frame_len)
+                .sum::<usize>();
+        assert_eq!(calls, prefix_count + stop);
+        assert_eq!(failed.offset, offset as u64);
+        if stop == messages.len() {
+            assert_eq!(failed.error, ParseError::InvalidMessageType(b'?'));
+        } else {
+            assert_eq!(failed.error, ParseError::Io("consumer".into()));
+        }
+    }
+}
