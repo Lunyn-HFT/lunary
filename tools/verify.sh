@@ -21,10 +21,11 @@ if [[ $# == 0 ]]; then
     cargo test --locked --manifest-path tools/reference/Cargo.toml
     bash tools/reference/check.sh tests/data/mixed.itch
     bash tests/evidence.sh
-elif [[ $# == 3 && $1 == --archive && ( $2 == 10302019 || $2 == 01302020 ) && -f $3 ]]; then
+elif [[ $# == 3 && $1 == --archive && $2 =~ ^[0-9]{8}$ && -f $3 ]]; then
     input=$(realpath "$3")
     cd "$root"
     expected="docs/verification/$2.txt"
+    [[ -f "$expected" ]] || { echo "No reference results for $2" >&2; exit 2; }
     # Reject a different input before spending a full run comparing it.
     sha256sum < "$input" | diff -u <(head -1 "$expected") -
     tmp=$(mktemp -d)
@@ -34,7 +35,7 @@ elif [[ $# == 3 && $1 == --archive && ( $2 == 10302019 || $2 == 01302020 ) && -f
     sha256sum --quiet -c "$tmp/report/sources.sha256"
     cat "$tmp/report"/{input.sha256,archive.txt,reference.txt} | diff -u "$expected" -
 else
-    echo 'usage: bash tools/verify.sh [--archive 10302019|01302020 DAY.itch]' >&2
+    echo 'usage: bash tools/verify.sh [--archive MMDDYYYY DAY.itch]' >&2
     exit 2
 fi
 clean

@@ -1,31 +1,9 @@
-# Contributing to Lunary ITCH Parser
+# Contributing to Lunary
 
-Thank you for your interest in contributing.
+Use a feature branch and run `cargo test --locked`. Add a regression test for a fix. For a validation change, cite the applicable exchange specification. Document public API changes in [CHANGELOG.md](CHANGELOG.md).
 
-## How to Contribute
+Open a pull request using the repository template. CI checks formatting, Clippy, feature combinations, reference decoding and performance using synthetic data. You do not need market files. To reproduce a specific check, see [CI](.github/workflows/ci.yml) and [verification](docs/verification/README.md).
 
-### Reporting Bugs
+For public bug reports include the Rust version, platform and a minimal synthetic example. Report suspected security or data-integrity issues [privately](SECURITY.md).
 
-- Check existing issues first
-- Use the bug report template
-- Include OS, Rust version, and reproduction steps
-
-### Suggesting Features
-
-- Open an issue with the feature request template
-- Describe the use case and expected behavior
-
-### Pull Requests
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Run tests: `cargo test --all-features`
-5. Run clippy: `cargo clippy --all-features`
-6. Format code: `cargo fmt`
-7. Commit with a clear message
-8. Push and open a PR
-
-## License
-
-By contributing, you agree that your contributions will be licensed under the AGPL-3.0-or-later license.
+Contributions are licensed under [AGPL-3.0-or-later](LICENSE).

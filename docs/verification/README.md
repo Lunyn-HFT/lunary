@@ -1,49 +1,51 @@
-# Reproduce a Lunary check
+# Verify a revision
 
-Use the **full commit SHA** from the pull request or release being evaluated. Start from a clean checkout on Linux with stable Rust, a linker, Git, Bash and GNU coreutils.
+Use a clean Linux checkout with stable Rust, a linker, Git, Bash and GNU coreutils. Set `REVISION` to the full commit SHA you want to check.
 
 ```bash
 git clone https://github.com/Lunyn-HFT/lunary.git
 cd lunary
-git checkout --detach "${REVISION:?set REVISION to the full commit SHA}"
+git checkout --detach "${REVISION:?set REVISION to a full commit SHA}"
 test "$(git rev-parse HEAD)" = "$REVISION"
 bash tools/verify.sh
 ```
 
-The command records the commit, tree and toolchain. It runs the wire, framing, delivery, retry and packet tests, checks the reference decoders and exercises the report and capture tools with synthetic data. The fixture contains all 23 supported types. Cargo may download its locked dependencies. No exchange data, credentials or cloud service are needed for these checks.
+The command prints the revision, tree and toolchain. Synthetic tests cover all 23 tags, wire offsets, fragmentation, invalid fields, [retries](../delivery.md) and packet ordering. The report lists body lengths and comparisons by tag. No market files are required.
 
-A successful run covers these finite cases.
+For complete uncompressed frames, `bash tools/reference/check.sh sample.itch` compares decoded fields with explicit wire offsets and [itch5](https://docs.rs/itch5/0.1.5/itch5/). [itchy](https://docs.rs/itchy/0.3.4/itchy/) checks the shared order and trade subset. A zero count means the tag was absent. `N/A` means the second decoder was outside scope.
 
-| Check | Evidence |
-|---|---|
-| Field mapping | Independently constructed records and explicit byte offsets. Each single-byte field position is exercised with all 256 values, including values rejected by policy. |
-| Delivery | All 741 splits and prefixes of the mixed fixture, 5,920 one-bit changes, ordered replay, fragmented streams and first errors. Some changes remain valid. |
-| Recovery | Reader failures at all 741 byte boundaries, callback failure at each record and lost acknowledgements at all 23 packet positions. |
-| Transport | All 5,040 permutations of six synthetic packets and an end marker, ordered retries, gaps, duplicate ranges, overlaps, malformed packets and recovery requests. |
+## Optional historical checks
 
-[Delivery and recovery](../delivery.md) defines what to persist. [Coverage](../coverage.md) describes the independent checks and limitations. Use [the benchmark protocol](../benchmarks.md) for timings. An identical throughput or tail latency on a different machine is not a correctness requirement.
+Obtain the permitted files from [Nasdaq's archive](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/) and keep them outside Git. Select one file and decompress it in a directory with enough space for the full day, up to 28 GB. The links below give the expected SHA-256 of the decompressed input, counts and results by tag.
 
-## Optional historical verification
+| Session | Nasdaq filename | Verification ID |
+|---|---|---|
+| [2019-10-30](10302019.txt) | `10302019.NASDAQ_ITCH50.gz` | `10302019` |
+| [2020-01-30](01302020.txt) | `01302020.NASDAQ_ITCH50.gz` | `01302020` |
+| [2025-12-18](12182025.txt) | `S121825-v50.txt.gz` | `12182025` |
 
-The two checks below used public files from [Nasdaq's archive](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/). Obtain them only if permitted. Keep the inputs outside Git. The recorded summaries contain aggregate counts and a SHA-256 digest of the uncompressed input. The digest is an input identifier. It cannot establish exchange authenticity.
+```bash
+(
+  set -euo pipefail
+  scratch=$(mktemp -d)
+  trap 'rm -rf -- "$scratch"' EXIT
+  gzip -dc -- "${ITCH_DIR:?set ITCH_DIR}/S121825-v50.txt.gz" > "$scratch/day.itch"
+  bash tools/verify.sh --archive 12182025 "$scratch/day.itch"
+)
+```
 
-| Session | Expected file | All records vs itch5 | Common orders and trades vs itchy |
-|---|---|---:|---:|
-| [2019-10-30](10302019.txt) | `10302019.NASDAQ_ITCH50.gz` | 293,989,079 | 290,007,256 |
-| [2020-01-30](01302020.txt) | `01302020.NASDAQ_ITCH50.gz` | 423,285,709 | 419,016,796 |
+The checker verifies the input digest, regular-day events `O S Q M E C`, framed bytes and decoder results. For a new day, use `bash tools/reference/day.sh day.itch new-report`. Verify the report with `(cd new-report && sha256sum -c SHA256SUMS)`. Matching counts cannot prove that the original feed was complete.
 
-Use an existing directory containing the original archives. The temporary directory holds one full decompressed session at a time. Allow at least 13 GB free for the larger file plus build space.
+## Optional capture check
+
+Filter an authorized capture to one downstream flow. Set `SESSION` and `NEXT` from a trusted checkpoint. Preserve all ten session bytes, including spaces.
 
 ```bash
 set -euo pipefail
-scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
-for day in 10302019 01302020; do
-  gzip -dc -- "${ITCH_DIR:?set ITCH_DIR to the archive directory}/$day.NASDAQ_ITCH50.gz" > "$scratch/day.itch"
-  bash tools/verify.sh --archive "$day" "$scratch/day.itch"
-done
+cargo build --locked --release --example verify_capture
+tshark -n -r "$CAPTURE" -Y "${FLOW:?select one flow}" -T fields \
+  -e frame.number -e udp.length -e udp.payload |
+  ./target/release/examples/verify_capture "$SESSION" "$NEXT"
 ```
 
-The optional run checks the input digest, regular-day system events, typed messages, wire fields, framed bytes, counts by tag and historical participant state counts. The second decoder covers ten shared types. A zero means the tag was absent. `N/A` marks an unsupported comparison. Across these days 19 distinct types occurred. `N`, `O`, `W` and `h` have synthetic coverage here. Neither archive tests a production capture or verifies every historical revision.
-
-For a new session use [the day report command](../../tools/README.md) and preserve the resulting manifests separately. A mismatch calls for investigation against the dated specification. Keep previous results intact.
+Check capture drops, filter exclusions and the expected end separately. A partial capture can pass with `end_marker=false`. Synthetic packets cannot establish live receiver behavior.

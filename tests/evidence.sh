@@ -20,10 +20,11 @@ bash tools/reference/day.sh "$tmp/day.itch" "$tmp/report"
 (cd "$tmp/report" && sha256sum -c SHA256SUMS)
 sha256sum -c "$tmp/report/sources.sha256" >/dev/null
 grep -Fx 'Validated 28 messages in 810 bytes' "$tmp/report/archive.txt"
-awk -F'|' '/^\| [A-Za-z] \|/ {print $2, $3, ($5 ~ /yes/ ? "yes" : "no")}' docs/coverage.md |
-    awk '{print $1,$2,$3}' > "$tmp/table"
-awk -F, 'NR>1 {print $1,$2,($4=="N/A" ? "no" : "yes")}' "$tmp/report/coverage.csv" |
-    diff -u "$tmp/table" -
+# Check the report directly. The fixture has one of every tag plus five extra events.
+awk -F, 'NR > 1 {
+    if ($3 != ($1 == "S" ? 6 : 1)) exit 1
+    if ($4 != ($1 ~ /^[ABCDEFPQUX]$/ ? $3 : "N/A")) exit 1
+} END { if (NR != 24) exit 1 }' "$tmp/report/coverage.csv"
 if bash tools/reference/day.sh tests/data/mixed.itch "$tmp/partial" >/dev/null 2>&1; then
     echo 'Incomplete session passed' >&2
     exit 1

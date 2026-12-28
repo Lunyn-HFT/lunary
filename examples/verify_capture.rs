@@ -1,5 +1,5 @@
 //! Verify one ordered, explicitly filtered MoldUDP64 downstream flow exported by
-//! TShark. See tools/README.md for the field selection and checkpoint contract.
+//! TShark. See docs/verification/README.md for the field selection and checkpoint contract.
 #![forbid(unsafe_code)]
 use lunary::moldudp64::{Packet, Session};
 use std::io::{self, BufRead, Read};

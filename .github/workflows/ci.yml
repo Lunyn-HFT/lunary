@@ -14,15 +14,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
+          cache: false
           components: clippy, rustfmt
-
-      - uses: Swatinem/rust-cache@v2
 
       - name: Run checks
         run: bash tests/check.sh
@@ -30,10 +31,13 @@ jobs:
   memory-safety:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: nightly
+          cache: false
           components: miri, rust-src
       - run: cargo miri test --locked --release --test safety
       - run: cargo miri test --locked --lib
@@ -42,44 +46,50 @@ jobs:
   fuzz-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: nightly
+          cache: false
       - name: Fuzz ITCH and MoldUDP64 with AddressSanitizer
         run: bash tests/fuzz.sh smoke
 
   reference:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
+          cache: false
           components: clippy, rustfmt
       - name: Check reference tool and compare all message types
         run: |
           cargo fmt --manifest-path tools/reference/Cargo.toml --check
           cargo clippy --locked --manifest-path tools/reference/Cargo.toml -- -D warnings
-          cargo test --locked --manifest-path tools/reference/Cargo.toml
-          bash tools/reference/check.sh tests/data/mixed.itch
+          bash tools/verify.sh
 
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
+          cache: false
       - name: Compare against PR base or previous main
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash tools/perf/ci.sh "$BASE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: parser-timings
@@ -89,3 +99,16 @@ jobs:
             target/perf/baseline.txt
             target/perf/binaries.txt
             target/perf/cpu.txt
+
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          toolchain: "1.93.0"
+          cache: false
+      - run: cargo check --locked --all-features --all-targets
+      - run: cargo package --locked
