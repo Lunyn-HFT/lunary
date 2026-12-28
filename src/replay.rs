@@ -65,8 +65,8 @@ impl Replay {
     ) -> StreamResult<Progress> {
         let width = self.workers * 2;
         let mut progress = Progress::default();
-        let mut pool =
-            Pool::new(self.workers, width).map_err(|error| StreamError { offset: 0, error })?;
+        let mut pool = Pool::new(self.workers, width, self.policy)
+            .map_err(|error| StreamError { offset: 0, error })?;
         let mut tail = [0; MAX_FRAME];
         let mut used = 0;
         let mut eof = false;
@@ -98,7 +98,6 @@ impl Replay {
             }
 
             let mut slot = free.pop().unwrap_or_else(|| Slot {
-                policy: self.policy,
                 input: vec![0; BLOCK + MAX_FRAME],
                 len: 0,
                 batch: Batch {

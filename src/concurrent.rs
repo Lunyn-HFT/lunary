@@ -1,7 +1,7 @@
 //! Bounded FIFO worker pool used by [`crate::Replay`]. Each accepted job owns
 //! a private reply channel of capacity one so a worker never blocks waiting for
 //! another job or for the caller to drain a shared output queue.
-use crate::{LowLatency, Message, ParseError, Result, StreamError};
+use crate::{LowLatency, Message, ParseError, Result, StreamError, Validation};
 use std::{
     collections::VecDeque,
     io,
@@ -25,15 +25,14 @@ pub(crate) struct Batch {
 
 #[derive(Default)]
 pub(crate) struct Slot {
-    pub policy: crate::Validation,
     pub input: Vec<u8>,
     pub len: usize,
     pub batch: Batch,
 }
 
 impl Slot {
-    fn decode(&mut self) {
-        let mut parser = LowLatency::with_validation(self.policy);
+    fn decode(&mut self, policy: Validation) {
+        let mut parser = LowLatency::with_validation(policy);
         self.batch.error = parser
             .push(&self.input[..self.len], |msg| {
                 self.batch.messages.push(msg.to_owned());
@@ -65,10 +64,13 @@ fn failed() -> ParseError {
 }
 
 impl Pool {
-    pub(crate) fn new(workers: usize, capacity: usize) -> Result<Self> {
-        Self::start_with(workers, capacity, Slot::decode, |f| {
-            thread::Builder::new().spawn(f)
-        })
+    pub(crate) fn new(workers: usize, capacity: usize, policy: Validation) -> Result<Self> {
+        Self::start_with(
+            workers,
+            capacity,
+            move |slot| slot.decode(policy),
+            |f| thread::Builder::new().spawn(f),
+        )
     }
 
     fn start_with(
@@ -188,7 +190,6 @@ mod tests {
     fn slot_for(bytes: Vec<u8>) -> Slot {
         let len = bytes.len();
         Slot {
-            policy: crate::Validation::Compatible,
             input: bytes,
             len,
             batch: Batch::default(),
@@ -214,10 +215,10 @@ mod tests {
                 let id = u16::from_be_bytes([slot.input[5], slot.input[6]]);
                 if id == 1 {
                     b.wait();
-                    slot.decode();
+                    slot.decode(Validation::Compatible);
                     order.lock().unwrap().push(1);
                 } else {
-                    slot.decode();
+                    slot.decode(Validation::Compatible);
                     order.lock().unwrap().push(2);
                     b.wait();
                 }
@@ -261,7 +262,7 @@ mod tests {
                     e.wait();
                     r.wait();
                 }
-                slot.decode();
+                slot.decode(Validation::Compatible);
             },
             |f| thread::Builder::new().spawn(f),
         )
@@ -296,7 +297,7 @@ mod tests {
                 if id == 2 {
                     panic!("simulated worker panic");
                 }
-                slot.decode();
+                slot.decode(Validation::Compatible);
             },
             |f| thread::Builder::new().spawn(f),
         )
@@ -315,7 +316,8 @@ mod tests {
         let started = Arc::new(AtomicUsize::new(0));
         let exited = Arc::new(AtomicUsize::new(0));
         let mut attempts = 0usize;
-        let result = Pool::start_with(4, 8, Slot::decode, |task| {
+        let decode = |slot: &mut Slot| slot.decode(Validation::Compatible);
+        let result = Pool::start_with(4, 8, decode, |task| {
             attempts += 1;
             if attempts == 3 {
                 return Err(io::Error::new(
@@ -347,9 +349,9 @@ mod tests {
                 let id = u16::from_be_bytes([slot.input[5], slot.input[6]]);
                 if id == 1 {
                     b.wait();
-                    slot.decode();
+                    slot.decode(Validation::Compatible);
                 } else {
-                    slot.decode();
+                    slot.decode(Validation::Compatible);
                     b.wait();
                 }
             },
@@ -390,22 +392,22 @@ mod tests {
     #[test]
     fn rejects_invalid_arguments_and_input_overflow() {
         assert!(matches!(
-            Pool::new(0, 2),
+            Pool::new(0, 2, Validation::Compatible),
             Err(ParseError::InvalidArgument(_))
         ));
         assert!(matches!(
-            Pool::new(MAX_WORKERS + 1, 2),
+            Pool::new(MAX_WORKERS + 1, 2, Validation::Compatible),
             Err(ParseError::InvalidArgument(_))
         ));
         assert!(matches!(
-            Pool::new(1, 0),
+            Pool::new(1, 0, Validation::Compatible),
             Err(ParseError::InvalidArgument(_))
         ));
         assert!(matches!(
-            Pool::new(1, MAX_JOBS + 1),
+            Pool::new(1, MAX_JOBS + 1, Validation::Compatible),
             Err(ParseError::InvalidArgument(_))
         ));
-        let mut pool = Pool::new(1, 4).unwrap();
+        let mut pool = Pool::new(1, 4, Validation::Compatible).unwrap();
         assert!(matches!(
             pool.enqueue(slot_for(vec![0; MAX_INPUT + 1])),
             Err(ParseError::StateError { .. })

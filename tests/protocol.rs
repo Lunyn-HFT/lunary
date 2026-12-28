@@ -82,6 +82,38 @@ fn fixture(kind: u8, n: u16) -> Vec<u8> {
 }
 
 #[test]
+fn replay_keeps_validation_when_slots_are_reused() {
+    // Exceed the four 64 KiB slots of a two-worker pool.
+    let mut data = frame_for(b'L').repeat(10_000);
+    let offset = data.len() as u64;
+    let mut legacy = frame_for(b'L');
+    *legacy.last_mut().unwrap() = b'E';
+    data.extend(legacy);
+    data.extend(frame_for(b'S'));
+
+    let replay = Replay::new(2).unwrap();
+    let progress = replay.run(data.as_slice(), |_| Ok(())).unwrap();
+    assert_eq!(progress.messages, 10_002);
+
+    let mut delivered = 0;
+    let error = replay
+        .with_validation(Validation::Current)
+        .run(data.as_slice(), |_| {
+            delivered += 1;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(delivered, 10_000);
+    assert_eq!(error.offset, offset);
+    assert_eq!(
+        error.error,
+        ParseError::InvalidField {
+            field: "market participant state"
+        }
+    );
+}
+
+#[test]
 fn all_wire_types_and_every_split() {
     let mut data = Vec::new();
     let mut expected = Vec::new();

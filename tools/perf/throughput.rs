@@ -2,8 +2,21 @@
 #![forbid(unsafe_code)]
 #[path = "../../src/bench/wire.rs"]
 mod wire;
-use lunary::{LowLatency, Message, Progress, Replay};
+use lunary::{LowLatency, Message, MessageRef, Progress, Replay};
 use std::{hint::black_box, time::Instant};
+
+fn stream(data: &[u8], chunk: usize, mut emit: impl FnMut(MessageRef<'_>)) -> Progress {
+    let mut parser = LowLatency::new();
+    for part in data.chunks(chunk) {
+        parser
+            .push(part, |m| {
+                emit(m);
+                Ok(())
+            })
+            .unwrap();
+    }
+    parser.finish().unwrap()
+}
 
 fn pass(data: &[u8], mode: &str, chunk: usize, mut sink: impl FnMut(Message)) -> Progress {
     match mode {
@@ -14,21 +27,10 @@ fn pass(data: &[u8], mode: &str, chunk: usize, mut sink: impl FnMut(Message)) ->
                 Ok(())
             })
             .unwrap(),
-        "borrowed" | "owned" => {
-            let mut p = LowLatency::new();
-            for part in data.chunks(chunk) {
-                p.push(part, |m| {
-                    if mode == "borrowed" {
-                        black_box(m);
-                    } else {
-                        sink(m.to_owned());
-                    }
-                    Ok(())
-                })
-                .unwrap();
-            }
-            p.finish().unwrap()
-        }
+        "borrowed" => stream(data, chunk, |m| {
+            black_box(m);
+        }),
+        "owned" => stream(data, chunk, |m| sink(m.to_owned())),
         _ => panic!("unknown mode"),
     }
 }
