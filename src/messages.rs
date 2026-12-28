@@ -1,5 +1,5 @@
 use crate::error::{ParseError, Result};
-use crate::frame;
+use crate::{Validation, frame};
 use std::marker::PhantomData;
 
 #[inline(always)]
@@ -9,6 +9,7 @@ pub(crate) fn ascii_to_str<'a>(data: &'a [u8], field: &'static str) -> Result<&'
         .map_err(|_| ParseError::InvalidUtf8 { field })
 }
 
+/// Convert a typed borrowed view into an independently owned record.
 pub trait ToOwnedMessage {
     type Owned;
     fn to_owned_message(&self) -> Self::Owned;
@@ -100,12 +101,15 @@ macro_rules! layouts {
         $($field:ident: $read:ident $(($width:literal))?),* $(,)?
     })*) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
+        /// A decoded ITCH record that can outlive its input buffer.
         pub enum Message { $($variant($owned)),* }
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        /// A view of an ITCH record. Fixed strings borrow the input buffer.
         pub enum MessageRef<'a> { $($variant($view<'a>)),* }
 
         $(
             #[derive(Debug, Clone, PartialEq, Eq)]
+            #[doc = concat!("Owned ", stringify!($variant), " record. Body length in bytes is ", stringify!($len), ".")]
             pub struct $owned {
                 pub stock_locate: u16,
                 pub tracking_number: u16,
@@ -116,6 +120,7 @@ macro_rules! layouts {
                 $(owned_text_access!($field);)*
             }
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            #[doc = concat!("Borrowed ", stringify!($variant), " record. Body length in bytes is ", stringify!($len), ".")]
             pub struct $view<'a> {
                 pub stock_locate: u16,
                 pub tracking_number: u16,
@@ -174,15 +179,21 @@ macro_rules! layouts {
             /// type byte, without the two-byte file length prefix).
             #[inline(always)]
             pub fn decode(body: &'a [u8]) -> Result<Self> {
+                Self::decode_with(body, Validation::Compatible)
+            }
+
+            /// Decode a single body with explicit field rules.
+            #[inline(always)]
+            pub fn decode_with(body: &'a [u8], policy: Validation) -> Result<Self> {
                 Self::check_body_length(body)?;
-                Self::decode_frame_body(body)
+                Self::decode_frame_body(body, policy)
             }
 
             /// Decode a single ITCH body without applying feed-revision field checks.
             #[inline(always)]
             pub fn decode_raw(body: &'a [u8]) -> Result<Self> {
                 Self::check_body_length(body)?;
-                Self::decode_checked_body(body, false)
+                Self::decode_checked_body(body, None)
             }
 
             #[inline]
@@ -194,12 +205,12 @@ macro_rules! layouts {
             }
 
             #[inline(always)]
-            pub(crate) fn decode_frame_body(body: &'a [u8]) -> Result<Self> {
-                Self::decode_checked_body(body, true)
+            pub(crate) fn decode_frame_body(body: &'a [u8], policy: Validation) -> Result<Self> {
+                Self::decode_checked_body(body, Some(policy))
             }
 
             #[inline(always)]
-            fn decode_checked_body(body: &'a [u8], validate: bool) -> Result<Self> {
+            fn decode_checked_body(body: &'a [u8], validate: Option<Validation>) -> Result<Self> {
                 let (&kind, rest) = body.split_first().ok_or(ParseError::InvalidHeader {
                     reason: "empty ITCH body",
                 })?;
@@ -229,8 +240,8 @@ macro_rules! layouts {
                             return Err(BAD_PAYLOAD);
                         }
                         // Validate while the variant is known to avoid a second dispatch.
-                        if validate {
-                            msg.validate()?;
+                        if let Some(policy) = validate {
+                            msg.validate_with(policy)?;
                         }
                         Ok(msg)
                     },)*

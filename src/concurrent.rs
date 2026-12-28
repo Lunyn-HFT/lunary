@@ -25,6 +25,7 @@ pub(crate) struct Batch {
 
 #[derive(Default)]
 pub(crate) struct Slot {
+    pub policy: crate::Validation,
     pub input: Vec<u8>,
     pub len: usize,
     pub batch: Batch,
@@ -32,7 +33,7 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn decode(&mut self) {
-        let mut parser = LowLatency::new();
+        let mut parser = LowLatency::with_validation(self.policy);
         self.batch.error = parser
             .push(&self.input[..self.len], |msg| {
                 self.batch.messages.push(msg.to_owned());
@@ -187,6 +188,7 @@ mod tests {
     fn slot_for(bytes: Vec<u8>) -> Slot {
         let len = bytes.len();
         Slot {
+            policy: crate::Validation::Compatible,
             input: bytes,
             len,
             batch: Batch::default(),

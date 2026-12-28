@@ -82,7 +82,7 @@ fuzz_target!(|raw: &[u8]| {
         raw.validate().unwrap();
         assert_eq!(MessageRef::decode(body).unwrap(), raw);
         assert_eq!(&raw.to_owned(), expected);
-        assert!(wire::matches(expected, body));
+        assert!(wire::mismatch(expected, body).is_none());
         assert_eq!(expected.frame_len(), len + 2);
         off += len + 2;
     }
@@ -101,7 +101,7 @@ fuzz_target!(|raw: &[u8]| {
                     && let Some(body) = data.get(off + 2..off + 2 + len)
                 {
                     let raw = MessageRef::decode_raw(body).unwrap();
-                    assert!(wire::matches(&raw.to_owned(), body));
+                    assert!(wire::mismatch(&raw.to_owned(), body).is_none());
                     assert_eq!(raw.validate().unwrap_err(), err.error);
                     assert_eq!(MessageRef::decode(body).unwrap_err(), err.error);
                 }

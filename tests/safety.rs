@@ -199,3 +199,10 @@ fn unaligned_slices_and_empty_pushes_are_safe() {
     );
     assert_eq!(count, 2);
 }
+
+#[test]
+fn invalid_type_diagnostics_escape_control_bytes() {
+    let text = ParseError::InvalidMessageType(b'\n').to_string();
+    assert!(text.contains("0x0A"));
+    assert!(!text.contains('\n'));
+}

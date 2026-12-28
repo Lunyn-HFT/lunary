@@ -1,5 +1,5 @@
 //! Incremental decoding and bounded file replay share one state machine.
-use crate::{MessageRef, ParseError, Result, frame, messages::MAX_FRAME};
+use crate::{MessageRef, ParseError, Result, Validation, frame, messages::MAX_FRAME};
 use std::fmt;
 
 /// The offset is the start of the failing frame (first length byte).
@@ -25,6 +25,7 @@ impl std::error::Error for StreamError {
 pub type StreamResult<T> = std::result::Result<T, StreamError>;
 
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
+/// Cumulative successfully delivered input, including frame length prefixes.
 pub struct Progress {
     pub messages: u64,
     /// Bytes in complete frames successfully delivered to the callback.
@@ -35,6 +36,7 @@ pub struct Progress {
 /// Call [finish](Self::finish) at EOF. A failed or panicked callback or parse is terminal.
 #[must_use = "call finish at EOF to detect an incomplete frame"]
 pub struct LowLatency {
+    policy: Validation,
     scratch: [u8; MAX_FRAME],
     used: usize,
     progress: Progress,
@@ -68,7 +70,13 @@ impl Drop for PoisonOnUnwind<'_> {
 
 impl LowLatency {
     pub const fn new() -> Self {
+        Self::with_validation(Validation::Compatible)
+    }
+
+    /// Fix the field policy for the lifetime of this stream.
+    pub const fn with_validation(policy: Validation) -> Self {
         Self {
+            policy,
             scratch: [0; MAX_FRAME],
             used: 0,
             progress: Progress {
@@ -79,10 +87,12 @@ impl LowLatency {
         }
     }
 
+    /// Successfully delivered complete frames, excluding any pending fragment.
     pub fn progress(&self) -> Progress {
         self.progress
     }
 
+    /// Number of bytes retained for the unfinished frame.
     pub fn pending_bytes(&self) -> usize {
         self.used
     }
@@ -164,7 +174,7 @@ impl LowLatency {
                     .ok_or(ParseError::StateError {
                         reason: "stream offset overflow",
                     })?;
-            emit(MessageRef::decode_frame_body(body)?)?;
+            emit(MessageRef::decode_frame_body(body, self.policy)?)?;
             self.progress.bytes = bytes;
             self.progress.messages += 1;
             if self.used == 0 {

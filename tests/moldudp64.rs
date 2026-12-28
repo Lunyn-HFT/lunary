@@ -215,3 +215,174 @@ fn oversized_batches_and_controls_keep_atomic_delivery() {
         Ok(Packet::End)
     );
 }
+
+#[test]
+fn request_recovery_handles_partial_replies_and_restarts() {
+    let mut live = Session::new(ID, 7);
+    let held = packet(12, 1, ONE);
+    assert_eq!(
+        live.accept(&held),
+        Err(Gap {
+            expected: 7,
+            received: 12
+        })
+    );
+    assert_eq!(live.request_until(7), None);
+    assert_eq!(live.request_until(6), None);
+    assert_eq!(
+        live.request_until(u64::MAX).unwrap().as_slice(),
+        packet(7, 65534, &[])
+    );
+    let mut delivered = vec![];
+    for (start, count) in [(7, 2u16), (9, 3u16)] {
+        assert_eq!(
+            live.request_until(12).unwrap().as_slice(),
+            packet(start, (12 - start) as u16, &[])
+        );
+        let data = packet(start, count, &ONE.repeat(count as usize));
+        let _ = live
+            .try_accept_with(&data, |seq, _| {
+                delivered.push(seq);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        // Simulate a process restart from a successful checkpoint.
+        live = Session::new(live.session_id(), live.next_sequence());
+    }
+    assert!(live.request_until(12).is_none());
+    let _ = live
+        .try_accept_with(&held, |seq, _| {
+            delivered.push(seq);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(delivered, [7, 8, 9, 10, 11, 12]);
+    assert_eq!(live.accept(&packet(13, u16::MAX, &[])), Ok(Packet::End));
+    assert_eq!(live.request_until(14), None);
+}
+
+#[test]
+fn failed_delivery_preserves_cursor_and_duplicate_history() {
+    use lunary::moldudp64::DeliveryError;
+    let mut s = Session::new(ID, 40);
+    let first = packet(40, 1, ONE);
+    let _ = s.accept(&first).unwrap();
+    let data = packet(41, 105, &ONE.repeat(105));
+    for fail in [41, 72, 144, 145] {
+        let mut side_effects = vec![];
+        let result = s.try_accept_with(&data, |seq, _| {
+            if seq == fail {
+                return Err("write failed");
+            }
+            side_effects.push(seq);
+            Ok(())
+        });
+        assert_eq!(
+            result,
+            Err(DeliveryError::Consumer {
+                sequence: fail,
+                error: "write failed"
+            })
+        );
+        assert_eq!(side_effects, (41..fail).collect::<Vec<_>>());
+        assert_eq!(s.next_sequence(), 41);
+        assert_eq!(
+            s.accept(&first),
+            Err(Duplicate {
+                first: 40,
+                count: 1
+            })
+        );
+    }
+    assert!(matches!(
+        s.try_accept_with(&data[..data.len() - 1], |_, _| -> Result<(), ()> {
+            panic!("partial packet")
+        }),
+        Err(DeliveryError::Packet(InvalidFrame(_)))
+    ));
+    let _ = s.accept_with(&data, |_| {}).unwrap();
+    assert_eq!(s.next_sequence(), 146);
+}
+
+#[test]
+fn consumer_unwind_does_not_commit_a_partial_packet() {
+    let mut s = Session::new(ID, 9);
+    let data = packet(9, 2, &ONE.repeat(2));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = s.accept_with(&data, |_| panic!("consumer abort"));
+    }));
+    assert!(result.is_err());
+    assert_eq!(s.next_sequence(), 9);
+    assert!(s.accept(&data).is_ok());
+}
+
+#[test]
+fn current_feed_policy_rejects_legacy_state_before_delivery() {
+    use lunary::{LowLatency, MessageRef, Replay, Validation};
+    let mut last = FEED;
+    while last[2] != b'L' {
+        last = &last[2 + last[1] as usize..];
+    }
+    let mut historical = last[..28].to_vec();
+    historical[27] = b'E';
+    let expected = ParseError::InvalidField {
+        field: "market participant state",
+    };
+    assert_eq!(
+        MessageRef::decode_with(&historical[2..], Validation::Current),
+        Err(expected.clone())
+    );
+    assert_eq!(
+        MessageRef::decode(&historical[2..])
+            .unwrap()
+            .validate_with(Validation::Current),
+        Err(expected.clone())
+    );
+    let frames = [ONE, &historical].concat();
+    for split in 0..=frames.len() {
+        let mut p = LowLatency::with_validation(Validation::Current);
+        let mut count = 0;
+        let result = [&frames[..split], &frames[split..]]
+            .into_iter()
+            .try_for_each(|part| {
+                p.push(part, |_| {
+                    count += 1;
+                    Ok(())
+                })
+            });
+        assert_eq!(
+            result.unwrap_err(),
+            StreamError {
+                offset: 14,
+                error: expected.clone()
+            }
+        );
+        assert_eq!(count, 1);
+    }
+    let result = Replay::new(2)
+        .unwrap()
+        .with_validation(Validation::Current)
+        .run(frames.as_slice(), |_| Ok(()));
+    assert_eq!(
+        result.unwrap_err(),
+        StreamError {
+            offset: 14,
+            error: expected.clone()
+        }
+    );
+    let data = packet(1, 2, &frames);
+    let mut s = Session::new(ID, 1).with_validation(Validation::Current);
+    assert_eq!(
+        s.accept_with(&data, |_| panic!("partial packet")),
+        Err(InvalidFrame(StreamError {
+            offset: 14,
+            error: expected
+        }))
+    );
+    assert_eq!(s.next_sequence(), 1);
+    assert!(Session::new(ID, 1).accept(&data).is_ok());
+    for code in b"AWSD" {
+        historical[27] = *code;
+        assert!(MessageRef::decode_with(&historical[2..], Validation::Current).is_ok());
+    }
+}

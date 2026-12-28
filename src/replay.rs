@@ -20,12 +20,14 @@ const BLOCK: usize = 64 * 1024;
 /// stacks and queue overhead.
 #[derive(Debug, Clone, Copy)]
 pub struct Replay {
+    policy: crate::Validation,
     workers: usize,
 }
 
 impl Default for Replay {
     fn default() -> Self {
         Self {
+            policy: crate::Validation::Compatible,
             workers: std::thread::available_parallelism()
                 .map_or(1, usize::from)
                 .min(3),
@@ -34,13 +36,24 @@ impl Default for Replay {
 }
 
 impl Replay {
+    /// Use one to 32 worker threads. The calling thread performs ordered delivery.
     pub fn new(workers: usize) -> Result<Self> {
         if !(1..=MAX_WORKERS).contains(&workers) {
             return Err(ParseError::InvalidArgument(format!(
                 "expected 1..={MAX_WORKERS} workers"
             )));
         }
-        Ok(Self { workers })
+        Ok(Self {
+            workers,
+            policy: crate::Validation::Compatible,
+        })
+    }
+
+    /// Set the policy for every worker before starting replay.
+    #[must_use]
+    pub const fn with_validation(mut self, policy: crate::Validation) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// A callback error stops delivery. Reads may be ahead by the fixed window.
@@ -85,6 +98,7 @@ impl Replay {
             }
 
             let mut slot = free.pop().unwrap_or_else(|| Slot {
+                policy: self.policy,
                 input: vec![0; BLOCK + MAX_FRAME],
                 len: 0,
                 batch: Batch {
