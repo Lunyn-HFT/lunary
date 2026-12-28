@@ -88,15 +88,18 @@ fn verify(mut input: impl BufRead, mut session: Session) -> Result<String, Strin
     ))
 }
 
+fn parse_start(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<([u8; 10], u64)> {
+    let id = args.next()?;
+    let id = id.to_str()?;
+    let seq = args.next()?.to_str()?.parse().ok()?;
+    if !id.is_ascii() || args.next().is_some() {
+        return None;
+    }
+    Some((id.as_bytes().try_into().ok()?, seq))
+}
+
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let start = match args.as_slice() {
-        [id, seq] if id.is_ascii() => <[u8; 10]>::try_from(id.as_bytes())
-            .ok()
-            .zip(seq.parse::<u64>().ok()),
-        _ => None,
-    };
-    let Some((id, seq)) = start else {
+    let Some((id, seq)) = parse_start(std::env::args_os().skip(1)) else {
         eprintln!("usage: verify_capture TEN_BYTE_SESSION NEXT_SEQUENCE < packets.tsv");
         return ExitCode::FAILURE;
     };
@@ -120,6 +123,15 @@ mod tests {
     fn run(s: &str) -> Result<String, String> {
         verify(s.as_bytes(), Session::new(*b"0123456789", 1))
     }
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_arguments_are_rejected() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(b"123456789\xff".to_vec());
+        assert_eq!(parse_start([bad.clone(), "1".into()].into_iter()), None);
+        assert_eq!(parse_start(["0123456789".into(), bad].into_iter()), None);
+    }
+
     #[test]
     fn datagrams_keep_boundaries() {
         let input = format!("{HEART}{DATA}4\t28\t303132333435363738390000000000000002ffff\n");
