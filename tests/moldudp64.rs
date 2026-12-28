@@ -247,7 +247,8 @@ fn request_recovery_handles_partial_replies_and_restarts() {
             })
             .unwrap();
         // Simulate a process restart from a successful checkpoint.
-        live = Session::new(live.session_id(), live.next_sequence());
+        live = Session::from_checkpoint(live.checkpoint());
+        assert!(matches!(live.accept(&data), Err(Duplicate { .. })));
     }
     assert!(live.request_until(12).is_none());
     let _ = live
@@ -257,8 +258,13 @@ fn request_recovery_handles_partial_replies_and_restarts() {
         })
         .unwrap();
     assert_eq!(delivered, [7, 8, 9, 10, 11, 12]);
-    assert_eq!(live.accept(&packet(13, u16::MAX, &[])), Ok(Packet::End));
-    assert_eq!(live.request_until(14), None);
+    let end = packet(13, u16::MAX, &[]);
+    assert_eq!(live.accept(&end), Ok(Packet::End));
+    let mut closed = Session::from_checkpoint(live.checkpoint());
+    assert!(closed.is_closed());
+    assert_eq!(closed.request_until(14), None);
+    assert_eq!(closed.accept(&packet(13, 1, ONE)), Err(Closed));
+    assert_eq!(closed.accept(&end), Ok(Packet::End));
 }
 
 #[test]
@@ -371,7 +377,8 @@ fn current_feed_policy_rejects_legacy_state_before_delivery() {
         }
     );
     let data = packet(1, 2, &frames);
-    let mut s = Session::new(ID, 1).with_validation(Validation::Current);
+    let live = Session::new(ID, 1).with_validation(Validation::Current);
+    let mut s = Session::from_checkpoint(live.checkpoint());
     assert_eq!(
         s.accept_with(&data, |_| panic!("partial packet")),
         Err(InvalidFrame(StreamError {

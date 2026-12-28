@@ -3,11 +3,14 @@
 Use a clean Linux checkout with stable Rust, a linker, Git, Bash and GNU coreutils. Set `REVISION` to the full commit SHA you want to check.
 
 ```bash
-git clone https://github.com/Lunyn-HFT/lunary.git
-cd lunary
-git checkout --detach "${REVISION:?set REVISION to a full commit SHA}"
-test "$(git rev-parse HEAD)" = "$REVISION"
-bash tools/verify.sh
+(
+  set -euo pipefail
+  git clone https://github.com/Lunyn-HFT/lunary.git
+  cd lunary
+  git checkout --detach "${REVISION:?set REVISION to a full commit SHA}"
+  test "$(git rev-parse HEAD)" = "$REVISION"
+  bash tools/verify.sh
+)
 ```
 
 The command prints the revision, tree and toolchain. Synthetic tests cover all 23 tags, wire offsets, fragmentation, invalid fields, [retries](../delivery.md) and packet ordering. The report lists body lengths and comparisons by tag. No market files are required.

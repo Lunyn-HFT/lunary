@@ -17,7 +17,9 @@ A frame or callback error reports the start of that frame. A reader error report
 
 ## Packet retries
 
-Initialize `Session` with a trusted ten-byte session ID and next **message** number. Supply one complete [MoldUDP64](https://nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf) downstream payload per call. An invalid packet emits nothing and preserves the cursor. Frame offsets start after the 20-byte header.
+Start a new session with a trusted ten-byte session ID and next **message** number. For restarts, persist `session.checkpoint()` with the output, including at session end. Use `Session::from_checkpoint(saved)` to retain validation rules, duplicate history and closed state.
+
+Supply one complete [MoldUDP64](https://nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf) downstream payload per call. An invalid packet emits nothing and preserves the cursor. Frame offsets start after the 20-byte header.
 
 | API | When the cursor advances |
 |---|---|

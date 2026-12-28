@@ -1,7 +1,7 @@
 //! Session and sequence checks for [Nasdaq MoldUDP64] downstream UDP payloads.
 //!
 //! Pass one whole datagram per call, without Ethernet, IP or UDP headers.
-//! Initialize the session and next message number from a trusted checkpoint.
+//! Resume a trusted checkpoint with [Session::from_checkpoint].
 //! The sequence counts messages, not packets. A gap can indicate loss or
 //! reordering. Request the missing range, then retry the held packet.
 //! No packets are queued or retransmitted here.
@@ -139,6 +139,17 @@ impl<E: std::error::Error + 'static> std::error::Error for DeliveryError<E> {
     }
 }
 
+/// State to persist with successfully delivered output. Save the fields together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub session_id: [u8; 10],
+    pub next_sequence: u64,
+    pub validation: Validation,
+    pub closed: bool,
+    /// First sequence and count of the last data packet, for duplicate detection.
+    pub last_data: Option<(u64, u16)>,
+}
+
 /// Tracks a single session. Create a new tracker to switch sessions explicitly.
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -150,6 +161,8 @@ pub struct Session {
 }
 
 impl Session {
+    /// Start an open session with compatible validation. Use [Self::from_checkpoint]
+    /// to resume a previously saved session.
     pub const fn new(id: [u8; 10], next: u64) -> Self {
         Self {
             policy: Validation::Compatible,
@@ -167,7 +180,29 @@ impl Session {
         self
     }
 
-    /// Session identifier for a durable checkpoint with [Self::next_sequence].
+    /// Snapshot the session after processing succeeds, including an end marker.
+    pub const fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            session_id: self.id,
+            next_sequence: self.next,
+            validation: self.policy,
+            closed: self.closed,
+            last_data: self.last,
+        }
+    }
+
+    /// Resume a trusted, unmodified snapshot from [Self::checkpoint].
+    pub const fn from_checkpoint(saved: Checkpoint) -> Self {
+        Self {
+            id: saved.session_id,
+            next: saved.next_sequence,
+            policy: saved.validation,
+            closed: saved.closed,
+            last: saved.last_data,
+        }
+    }
+
+    /// Session identifier, including any padding.
     pub const fn session_id(&self) -> [u8; 10] {
         self.id
     }
