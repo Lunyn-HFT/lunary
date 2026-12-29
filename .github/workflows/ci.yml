@@ -22,7 +22,10 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/perf/session/Cargo.lock', 'tools/perf/session/Cargo.toml') }}
           components: clippy, rustfmt
 
       - name: Run checks
@@ -43,7 +46,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: nightly
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          cache-targets: false
           components: miri, rust-src
       - run: cargo miri test --locked --release --test safety
       - run: cargo miri test --locked --lib
@@ -58,9 +65,15 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: nightly
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
+          cache-workspaces: fuzz
       - name: Fuzz ITCH and MoldUDP64 with AddressSanitizer
         run: bash tests/fuzz.sh smoke
+      - name: Exclude the local parser from the fuzz dependency cache
+        run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary --release --target x86_64-unknown-linux-gnu
 
   reference:
     runs-on: ubuntu-latest
@@ -71,13 +84,24 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/reference/Cargo.lock', 'tools/reference/Cargo.toml') }}
+          cache-workspaces: |
+            .
+            tools/reference
           components: clippy, rustfmt
       - name: Check reference tool and compare all message types
         run: |
           cargo fmt --manifest-path tools/reference/Cargo.toml --check
           cargo clippy --locked --manifest-path tools/reference/Cargo.toml -- -D warnings
           bash tools/verify.sh
+      - name: Exclude the local parser from the reference dependency cache
+        working-directory: tools/reference
+        run: |
+          cargo clean --locked -p lunary
+          cargo clean --locked -p lunary --release
 
   performance:
     runs-on: ubuntu-latest
@@ -115,7 +139,10 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: "1.93.0"
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - run: cargo check --locked --all-features --all-targets
       - run: cargo package --locked
       - run: cargo package --locked --list | grep -Fx docs/lunarybench.png

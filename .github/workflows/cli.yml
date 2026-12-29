@@ -29,6 +29,9 @@ jobs:
         with:
           toolchain: "1.93.0"
           target: ${{ matrix.target }}
-          cache: false
+          cache: true
+          cache-bin: false
+          cache-on-failure: false
+          cache-key: ${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - name: Build and test the release CLI
         run: cargo test --locked --release --target ${{ matrix.target }} --test parser_cli
