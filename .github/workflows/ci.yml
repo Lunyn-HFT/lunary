@@ -145,4 +145,9 @@ jobs:
           cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - run: cargo check --locked --all-features --all-targets
       - run: cargo package --locked
-      - run: cargo package --locked --list | grep -Fx docs/lunarybench.png
+      - name: Check packaged licenses and README chart
+        run: |
+          files=$(cargo package --locked --list)
+          for file in LICENSE-MIT LICENSE-APACHE docs/lunarybench.png; do
+            grep -Fx "$file" <<< "$files"
+          done

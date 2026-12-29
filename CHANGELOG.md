@@ -1,7 +1,8 @@
 # Changes
 
-## Unreleased
+## 1.0.1
 
+- Starting with 1.0.1, you can use Lunary under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Earlier releases retain their original licenses.
 - Both validated CLI modes accept `--validation compatible|current`. The default remains compatible. Use `--jsonl --string-u64` in any mode to quote eight-byte integers for readers with limited numeric precision.
 - The [archive and capture checks](docs/verification/README.md) can require an expected SHA-256 or a MoldUDP64 end marker. The [recovery example](examples/recover_gap.rs) demonstrates bounded requests and saving a packet with its checkpoint.
 - The optional `allocator` feature now uses `mimalloc` 3.7. If your project links `mimalloc` 0.1.x, upgrade it or leave Lunary’s `allocator` feature disabled.

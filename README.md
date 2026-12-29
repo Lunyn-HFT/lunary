@@ -33,4 +33,4 @@ Each pass decoded every field in the [same Nasdaq session](docs/verification/103
 
 ## License
 
-[AGPL-3.0-or-later](LICENSE)
+Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -35,10 +35,11 @@ jobs:
         run: cargo test --locked --release --target ${{ matrix.target }} --test parser_cli
       - name: Package Unix executable
         if: runner.os != 'Windows'
-        run: tar -czf "lunary-$TARGET.tar.gz" -C "target/$TARGET/release" lunary
+        run: tar -czf "lunary-$TARGET.tar.gz" LICENSE-MIT LICENSE-APACHE -C "target/$TARGET/release" lunary
       - name: Package Windows executable
         if: runner.os == 'Windows'
-        run: Compress-Archive -LiteralPath "target/$env:TARGET/release/lunary.exe" -DestinationPath "lunary-$env:TARGET.zip"
+        run: |
+          Compress-Archive -LiteralPath "target/$env:TARGET/release/lunary.exe", "LICENSE-MIT", "LICENSE-APACHE" -DestinationPath "lunary-$env:TARGET.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lunary-${{ matrix.target }}
