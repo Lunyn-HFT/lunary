@@ -52,7 +52,8 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    needs: [verify, binaries]
+    # Each CLI archive must pass its native tests, but a missing runner must not block the crate.
+    needs: verify
     environment: release
     runs-on: ubuntu-24.04
     permissions:
