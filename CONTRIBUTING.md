@@ -6,4 +6,4 @@ Open a pull request using the repository template. CI checks formatting, Clippy,
 
 For public bug reports include the Rust version, platform and a minimal synthetic example. Report suspected security or data-integrity issues [privately](SECURITY.md).
 
-Contributions are licensed under [AGPL-3.0-or-later](LICENSE).
+By submitting a contribution, you agree to license it under both [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE), so recipients can choose either license.

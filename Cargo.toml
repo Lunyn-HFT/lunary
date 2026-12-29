@@ -1,16 +1,16 @@
 [package]
 name = "lunary"
-version = "1.0.0"
+version = "1.0.1"
 rust-version = "1.93"
 authors = ["Lunyn <contact@lunyn.com>"]
 edition = "2024"
-license = "AGPL-3.0-or-later"
+license = "MIT OR Apache-2.0"
 description = "Safe Rust decoder for Nasdaq TotalView-ITCH 5.0 with validated streaming, archive scanning and MoldUDP64 sequence checks."
 readme = "README.md"
 default-run = "lunary"
 include = [
     "/src/**/*.rs", "/examples/*.rs", "/tests/*.rs", "/tests/data/mixed.itch",
-    "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
+    "/Cargo.toml", "/Cargo.lock", "/LICENSE-MIT", "/LICENSE-APACHE", "/README.md", "/CHANGELOG.md",
     "/docs/*.md", "/docs/lunarybench.png",
     "/docs/verification/README.md", "/docs/verification/????????.txt",
 ]
