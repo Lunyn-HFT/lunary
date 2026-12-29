@@ -41,7 +41,11 @@ fn packet(row: &str, bytes: &mut Vec<u8>) -> Result<u64, String> {
     Ok(number)
 }
 
-fn verify(mut input: impl BufRead, mut session: Session) -> Result<String, String> {
+fn verify(
+    mut input: impl BufRead,
+    mut session: Session,
+    require_end: bool,
+) -> Result<String, String> {
     let mut line = String::new();
     let mut bytes = Vec::new();
     let mut last = 0;
@@ -81,6 +85,12 @@ fn verify(mut input: impl BufRead, mut session: Session) -> Result<String, Strin
     if frames == 0 {
         return Err("no captured packets".into());
     }
+    if require_end && !session.is_closed() {
+        return Err(format!(
+            "missing end of session at sequence {}",
+            session.next_sequence()
+        ));
+    }
     Ok(format!(
         "packets={frames} messages={messages} heartbeats={heartbeats} next={} end_marker={}",
         session.next_sequence(),
@@ -88,22 +98,31 @@ fn verify(mut input: impl BufRead, mut session: Session) -> Result<String, Strin
     ))
 }
 
-fn parse_start(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<([u8; 10], u64)> {
+fn parse_start(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<([u8; 10], u64, bool)> {
     let id = args.next()?;
     let id = id.to_str()?;
     let seq = args.next()?.to_str()?.parse().ok()?;
+    let require_end = match args.next() {
+        None => false,
+        Some(arg) if arg == "--require-end" => true,
+        _ => return None,
+    };
     if !id.is_ascii() || args.next().is_some() {
         return None;
     }
-    Some((id.as_bytes().try_into().ok()?, seq))
+    Some((id.as_bytes().try_into().ok()?, seq, require_end))
 }
 
 fn main() -> ExitCode {
-    let Some((id, seq)) = parse_start(std::env::args_os().skip(1)) else {
-        eprintln!("usage: verify_capture TEN_BYTE_SESSION NEXT_SEQUENCE < packets.tsv");
+    let Some((id, seq, require_end)) = parse_start(std::env::args_os().skip(1)) else {
+        eprintln!(
+            "usage: verify_capture TEN_BYTE_SESSION NEXT_SEQUENCE [--require-end] < packets.tsv"
+        );
         return ExitCode::FAILURE;
     };
-    match verify(io::stdin().lock(), Session::new(id, seq)) {
+    match verify(io::stdin().lock(), Session::new(id, seq), require_end) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -121,7 +140,7 @@ mod tests {
     const HEART: &str = "1\t28\t3031323334353637383900000000000000010000\n";
     const DATA: &str = "3\t42\t30:31:32:33:34:35:36:37:38:39:00:00:00:00:00:00:00:01:00:01:00:0c:53:00:00:00:00:00:00:00:00:00:00:4f\n";
     fn run(s: &str) -> Result<String, String> {
-        verify(s.as_bytes(), Session::new(*b"0123456789", 1))
+        verify(s.as_bytes(), Session::new(*b"0123456789", 1), false)
     }
     #[cfg(unix)]
     #[test]

@@ -52,3 +52,7 @@ test = true
 [[example]]
 name = "verify_capture"
 test = true
+
+[[example]]
+name = "recover_gap"
+test = true

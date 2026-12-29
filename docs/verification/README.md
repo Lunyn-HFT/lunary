@@ -37,7 +37,7 @@ Obtain the permitted files from [Nasdaq's archive](https://emi.nasdaq.com/ITCH/N
 )
 ```
 
-The checker verifies the input digest, regular-day events `O S Q M E C`, framed bytes and decoder results. For a new day, use `bash tools/reference/day.sh day.itch new-report`. Verify the report with `(cd new-report && sha256sum -c SHA256SUMS)`. Matching counts cannot prove that the original feed was complete.
+The checker verifies the input digest, regular-day events `O S Q M E C`, framed bytes and decoder results. For a new day, use `bash tools/reference/day.sh day.itch new-report`. Verify the report with `(cd new-report && sha256sum -c SHA256SUMS)`. If a trusted source supplies the SHA-256 of the **uncompressed** file, pass it as the third argument to `day.sh`. A mismatch stops the run before decoding. The report records the expected digest and the compatible validation policy. Keep the input immutable throughout the run and any later Trusted reads. A digest computed from an incomplete file cannot establish feed completeness.
 
 ## Optional capture check
 
@@ -50,4 +50,4 @@ tshark -n -r "$CAPTURE" -Y "${FLOW:?select one flow}" -T fields \
   cargo run --quiet --locked --release --example verify_capture -- "$SESSION" "$NEXT"
 ```
 
-Check capture drops, filter exclusions and the expected end separately. A partial capture can pass with `end_marker=false`. Synthetic packets cannot establish live receiver behavior.
+Add `--require-end` after `"$NEXT"` to reject captures missing the matching MoldUDP64 end marker. By default a contiguous prefix can pass with `end_marker=false`. Check the starting checkpoint, capture drops and filter exclusions separately. Synthetic packets cannot establish live receiver behavior.

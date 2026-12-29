@@ -390,3 +390,14 @@ fn current_feed_policy_rejects_legacy_state_before_delivery() {
         assert!(MessageRef::decode_with(&historical[2..], Validation::Current).is_ok());
     }
 }
+
+#[test]
+fn sequence_continues_across_midnight() {
+    let mut session = Session::new(ID, 40);
+    let mut frame = ONE.to_vec();
+    for (seq, nanos) in [(40, 86_399_999_999_999u64), (41, 0)] {
+        frame[7..13].copy_from_slice(&nanos.to_be_bytes()[2..]);
+        let _ = session.accept(&packet(seq, 1, &frame)).unwrap();
+    }
+    assert_eq!(session.next_sequence(), 42);
+}

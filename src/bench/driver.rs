@@ -4,7 +4,9 @@
 #[path = "wire.rs"]
 pub(super) mod wire;
 
-use lunary::{LowLatency, Message, MessageRef, ParseError, Progress, StreamError, StreamResult};
+use lunary::{
+    LowLatency, Message, MessageRef, ParseError, Progress, StreamError, StreamResult, Validation,
+};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
@@ -122,10 +124,18 @@ fn read_at(source: &mut impl Read, buf: &mut [u8], offset: u64) -> StreamResult<
 }
 
 pub fn decode(
+    source: impl Read,
+    emit: impl FnMut(Message) -> lunary::Result<()>,
+) -> StreamResult<Progress> {
+    decode_with(source, Validation::Compatible, emit)
+}
+
+pub fn decode_with(
     mut source: impl Read,
+    policy: Validation,
     mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    let mut parser = LowLatency::new();
+    let mut parser = LowLatency::with_validation(policy);
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let offset = parser
@@ -143,7 +153,15 @@ pub fn decode(
 /// Run the slice decoder with bounded memory. Only an incomplete final frame
 /// can span reads. All offsets returned to the caller are file-relative.
 pub fn scan_blocks(
+    source: impl Read,
+    emit: impl FnMut(Message) -> lunary::Result<()>,
+) -> StreamResult<Progress> {
+    scan_blocks_with(source, Validation::Compatible, emit)
+}
+
+pub fn scan_blocks_with(
     mut source: impl Read,
+    policy: Validation,
     mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
     let mut buf = vec![0; 64 * 1024];
@@ -160,7 +178,7 @@ pub fn scan_blocks(
         }
         let end = pending + n;
         let mut callback_failed = false;
-        let result = lunary::scan(&buf[..end], lunary::Validation::Compatible, |msg| {
+        let result = lunary::scan(&buf[..end], policy, |msg| {
             emit(msg.to_owned()).inspect_err(|_| callback_failed = true)?;
             done.messages += 1;
             Ok(())
