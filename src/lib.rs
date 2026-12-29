@@ -2,9 +2,11 @@
 //! Validated [Nasdaq TotalView-ITCH 5.0] (September 14, 2026) file-frame parser.
 //! By default the parser also accepts historical participant state `E`.
 //! Choose [`Validation::Current`] to reject it on a current feed.
+//! [`Validation::AllowUnknownReasons`] preserves unlisted trading action reasons.
 //!
 //! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
 //! Use [`scan`] for a complete slice of frames already in memory.
+//! [`LowLatency::try_push`] and [`try_scan`] preserve your callback's error type.
 //! Use [`trusted::scan`] only for a verified archive whose bytes have not changed.
 //!
 //! Each of these accepts a sequence of two-byte big-endian lengths and
@@ -55,7 +57,7 @@ pub mod moldudp64;
 mod stream;
 pub mod trusted;
 mod validation;
-pub use validation::Validation;
+pub use validation::{Validation, is_known_trading_reason};
 
 pub use error::{ParseError, Result};
 pub use messages::{
@@ -72,4 +74,4 @@ pub use messages::{
     StockDirectoryRef, StockTradingActionMessage, StockTradingActionRef, SystemEventMessage,
     SystemEventRef, ToOwnedMessage, TradeMessage, TradeRef, expected_length,
 };
-pub use stream::{LowLatency, Progress, StreamError, StreamResult, scan};
+pub use stream::{LowLatency, Progress, StreamError, StreamResult, TryStreamError, scan, try_scan};

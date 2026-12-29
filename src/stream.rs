@@ -24,6 +24,65 @@ impl std::error::Error for StreamError {
 
 pub type StreamResult<T> = std::result::Result<T, StreamError>;
 
+/// A stream failed validation or its consumer rejected a record.
+/// Both offsets point to the first length byte of the failing frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TryStreamError<E> {
+    Stream(StreamError),
+    Consumer { offset: u64, error: E },
+}
+
+impl<E> From<StreamError> for TryStreamError<E> {
+    fn from(error: StreamError) -> Self {
+        Self::Stream(error)
+    }
+}
+
+impl<E: fmt::Display> fmt::Display for TryStreamError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stream(e) => e.fmt(f),
+            Self::Consumer { offset, error } => {
+                write!(f, "consumer failed at byte {offset}: {error}")
+            }
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for TryStreamError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Stream(e) => Some(e),
+            Self::Consumer { error, .. } => Some(error),
+        }
+    }
+}
+
+// Keep E local to one call. The existing parser supplies the offset and
+// remembers the terminal failure without having to clone or store E.
+struct ConsumerFailure<E>(Option<E>);
+
+impl<E> ConsumerFailure<E> {
+    fn capture(&mut self, result: std::result::Result<(), E>) -> Result<()> {
+        result.map_err(|error| {
+            self.0 = Some(error);
+            ParseError::StateError {
+                reason: "consumer failed",
+            }
+        })
+    }
+
+    fn resolve(self, failure: StreamError) -> TryStreamError<E> {
+        match self.0 {
+            Some(error) => TryStreamError::Consumer {
+                offset: failure.offset,
+                error,
+            },
+            None => TryStreamError::Stream(failure),
+        }
+    }
+}
+
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 /// Cumulative successfully delivered input, including frame length prefixes.
 pub struct Progress {
@@ -131,6 +190,19 @@ impl LowLatency {
             self.failure = Some(err.clone());
             err
         })
+    }
+
+    /// Like [Self::push], but return the original consumer error with its offset.
+    /// On failure the stream stops. Subsequent calls and [Self::finish] report
+    /// a terminal state error for a failed consumer, without replaying it.
+    pub fn try_push<E>(
+        &mut self,
+        data: &[u8],
+        mut emit: impl FnMut(MessageRef<'_>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), TryStreamError<E>> {
+        let mut failure = ConsumerFailure(None);
+        self.push(data, |record| failure.capture(emit(record)))
+            .map_err(|error| failure.resolve(error))
     }
 
     fn consume(
@@ -241,4 +313,16 @@ pub fn scan<'a>(
         messages,
         bytes: total as u64,
     })
+}
+
+/// Like [scan], but preserve the consumer's error type. The first failure
+/// stops delivery. Earlier successful callbacks are not rolled back.
+pub fn try_scan<'a, E>(
+    input: &'a [u8],
+    policy: Validation,
+    mut emit: impl FnMut(MessageRef<'a>) -> std::result::Result<(), E>,
+) -> std::result::Result<Progress, TryStreamError<E>> {
+    let mut failure = ConsumerFailure(None);
+    scan(input, policy, |record| failure.capture(emit(record)))
+        .map_err(|error| failure.resolve(error))
 }

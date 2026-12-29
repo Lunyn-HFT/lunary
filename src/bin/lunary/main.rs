@@ -7,14 +7,14 @@ mod allocator;
 mod driver;
 mod json;
 
-use lunary::{Message, Progress, Validation};
+use lunary::{Message, Progress, Validation, is_known_trading_reason};
 use std::io::{self, BufWriter, Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "\
 Usage: lunary --mode <low-latency|scan|trusted> --input <FILE|->
-              [--validation <compatible|current>] [--jsonl [--string-u64]]
+              [--validation <compatible|current|allow-unknown-reasons>] [--jsonl [--string-u64]]
 
 Read uncompressed Nasdaq TotalView-ITCH 5.0 frames with two-byte lengths.
 Use - for standard input in either validated mode.
@@ -25,8 +25,10 @@ Use - for standard input in either validated mode.
                Invalid input may panic or produce incorrect results.
 
 Validation for low-latency and scan defaults to compatible (accepts historical
-participant state E). Use current to reject that state. Neither checks for
-missing whole frames or authenticates a file.
+participant state E). Use current to reject that state. With allow-unknown-reasons,
+compatible rules apply and unlisted trading action reasons are preserved with
+one warning on stderr. Trading states are still checked.
+No mode detects missing whole frames or authenticates a file.
 
 Print message count, bytes and elapsed time. With --jsonl, write one JSON
 object per message instead. Errors go to stderr and earlier records may
@@ -48,7 +50,19 @@ fn parse(
     mut output: Option<&mut dyn Write>,
     string_u64: bool,
 ) -> Result<Progress, String> {
+    let mut warn = policy == Validation::AllowUnknownReasons;
     let emit = |message: Message| {
+        if warn
+            && let Message::StockTradingAction(action) = &message
+            && !is_known_trading_reason(&action.reason)
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "Warning: first unlisted trading action reason {:?}",
+                String::from_utf8_lossy(&action.reason)
+            );
+            warn = false;
+        }
         if let Some(writer) = output.as_deref_mut() {
             json::owned(writer, message, string_u64)?;
         }
@@ -98,7 +112,8 @@ fn run() -> Result<(), String> {
                 validation = Some(match args.next().as_deref().and_then(|s| s.to_str()) {
                     Some("compatible") => Validation::Compatible,
                     Some("current") => Validation::Current,
-                    _ => return Err("expected --validation compatible or current".into()),
+                    Some("allow-unknown-reasons") => Validation::AllowUnknownReasons,
+                    _ => return Err(format!("invalid --validation option\n{USAGE}")),
                 });
             }
             Some("--jsonl") if !jsonl => jsonl = true,

@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Opt into `Validation::AllowUnknownReasons` or `--validation allow-unknown-reasons` to preserve unfamiliar trading action reasons. The default still rejects them. See [delivery and recovery](docs/delivery.md).
+- `try_scan` and `LowLatency::try_push` preserve the callback error and failing frame offset.
+
 ## 1.0.1
 
 - Starting with 1.0.1, you can use Lunary under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Earlier releases retain their original licenses.

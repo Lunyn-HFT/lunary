@@ -275,3 +275,64 @@ fn readers_retry_interruptions_and_reject_impossible_byte_counts() {
         assert!(matches!(err.error,ParseError::Io(ref message) if message.contains("more bytes")));
     }
 }
+
+#[test]
+fn custom_errors_keep_the_failed_frame_offset_and_stop_delivery() {
+    use lunary::{StreamError, TryStreamError, try_scan};
+
+    #[derive(Debug, PartialEq)]
+    struct StorageError(u32);
+
+    let frames = DATA[..14].repeat(3);
+    let mut calls = 0;
+    let err = try_scan(&frames, Validation::Compatible, |_| {
+        calls += 1;
+        if calls == 2 {
+            Err(StorageError(42))
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    assert_eq!(calls, 2);
+    assert_eq!(
+        err,
+        TryStreamError::Consumer {
+            offset: 14,
+            error: StorageError(42)
+        }
+    );
+
+    let mut live = LowLatency::new();
+    live.try_push(&frames[..15], |_| Ok::<_, StorageError>(()))
+        .unwrap();
+    assert_eq!(
+        live.try_push(&frames[15..], |_| Err(StorageError(42))),
+        Err(err)
+    );
+    assert_eq!(live.progress().bytes, 14);
+    assert_eq!(live.pending_bytes(), 0);
+    let terminal = live
+        .try_push::<StorageError>(&frames, |_| panic!("replayed"))
+        .unwrap_err();
+    assert!(matches!(
+        terminal,
+        TryStreamError::Stream(StreamError {
+            offset: 14,
+            error: ParseError::StateError { .. }
+        })
+    ));
+    assert_eq!(terminal, TryStreamError::Stream(live.finish().unwrap_err()));
+
+    let truncated = &frames[..15];
+    assert_eq!(
+        try_scan(
+            truncated,
+            Validation::Compatible,
+            |_| Ok::<_, StorageError>(())
+        ),
+        Err(TryStreamError::Stream(
+            scan(truncated, Validation::Compatible, |_| Ok(())).unwrap_err()
+        ))
+    );
+}
