@@ -1,14 +1,15 @@
-//! File open, reads, decoding, owned delivery and worker joins are timed.
+//! File open, reads, decoding and delivery are timed.
 //! A separate, bounded pass verifies order and compares fields against wire offsets.
 pub mod config;
 mod driver;
 #[cfg(test)]
 mod tests;
+mod trusted;
 mod utils;
 
 use config::{CliArgs, Mode, OutputFormat};
 use driver::{FileIdentity, HashingReader, compare_next, digest_raw, open_regular};
-use lunary::{Message, Progress, Replay, expected_length};
+use lunary::{Message, Progress, expected_length};
 use std::fs::File;
 use std::hint::black_box;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -62,8 +63,11 @@ fn pass(
         seen.bytes += n as u64;
         Ok(())
     };
-    let replay = (mode == "replay").then(Replay::default);
-    let result = driver::decode(&mut source, replay, emit);
+    let result = if mode == "scan" {
+        driver::scan_blocks(&mut source, emit)
+    } else {
+        driver::decode(&mut source, emit)
+    };
     let consumed_bytes = limit - source.limit();
     let mut inner = source.into_inner();
     match result {
@@ -120,12 +124,7 @@ pub(crate) fn digest_validated(mut file: File, size: u64, limit: u64) -> BenchRe
 }
 
 pub fn run(args: CliArgs) -> BenchResult<()> {
-    let modes: &[&str] = match args.mode {
-        Mode::LowLatency => &["low-latency"],
-        Mode::Replay => &["replay"],
-        Mode::All => &["low-latency", "replay"],
-    };
-    if !args.validate && modes.len() > 1 {
+    if !args.validate && args.mode == Mode::All {
         return Err("comparisons require ordered validation".into());
     }
     // Check even dangling symlinks before scanning the input. create_new below
@@ -137,6 +136,12 @@ pub fn run(args: CliArgs) -> BenchResult<()> {
             Err(e) => return Err(format!("{output}: {e}")),
         }
     }
+    let modes: &[&str] = match args.mode {
+        Mode::LowLatency => &["low-latency"],
+        Mode::Scan => &["scan"],
+        Mode::Trusted => return trusted::run(&args),
+        Mode::All => &["low-latency", "scan"],
+    };
     let (probe, identity) = open_regular(&args.path)?;
     if identity.size == 0 {
         return Err("empty ITCH input".into());
@@ -214,8 +219,13 @@ fn summarize<'a>(name: &'a str, messages: u64, times_ms: &mut [f64]) -> Row<'a> 
 
 fn print_results(rows: &[Row<'_>], config: &CliArgs, bytes: u64) -> BenchResult<()> {
     let Some(output) = config.output_format.filename() else {
+        let delivery = if config.mode == Mode::Trusted {
+            "borrowed, trusted archive, validation off, file I/O included"
+        } else {
+            "owned message delivery"
+        };
         println!(
-            "{} iterations, {} warmup, {bytes} bytes, owned message delivery",
+            "{} iterations, {} warmup, {bytes} bytes, {delivery}",
             config.iterations, config.warmup_iterations
         );
         for (name, n, ms, mps, _) in rows {

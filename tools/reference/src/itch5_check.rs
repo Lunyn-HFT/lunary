@@ -16,7 +16,7 @@ pub fn matches(event: &Message, frame: &[u8]) -> bool {
     Parser::new(frame).parse_stream(&mut check).is_ok() && check.matched
 }
 
-// itch5 code enums lack PartialEq. Check the decoded variant here. wire::matches
+// itch5 code enums lack PartialEq. Check the decoded variant here. wire::mismatch
 // separately compares the exact original byte, including unknown code values.
 macro_rules! code {
     ($r:ident, $m:ident, $field:ident, $ty:ident) => {

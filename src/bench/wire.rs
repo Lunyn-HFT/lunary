@@ -30,7 +30,7 @@ impl<const N: usize> WireValue for [u8; N] {
     }
 }
 
-pub fn matches(message: &Message, body: &[u8]) -> bool {
+pub fn mismatch(message: &Message, body: &[u8]) -> Option<&'static str> {
     // Exhaustive destructuring makes a new message or field a compile error.
     macro_rules! layouts {
         ($($variant:ident($ty:ident), $kind:literal, $len:literal, $($at:literal => $field:ident),+;)+) => {
@@ -38,13 +38,13 @@ pub fn matches(message: &Message, body: &[u8]) -> bool {
                 $(Message::$variant(lunary::$ty {
                     stock_locate, tracking_number, timestamp, $($field),+
                 }) => {
-                    body.len() == $len
-                        && body[0] == $kind
-                        && body[1..3] == stock_locate.to_be_bytes()
-                        && body[3..5] == tracking_number.to_be_bytes()
-                        && *timestamp < 1 << 48
-                        && body[5..11] == timestamp.to_be_bytes()[2..]
-                        $(&& $field.matches(&body[$at..]))+
+                    if body.len() != $len {return Some("length")}
+                    if body[0] != $kind {return Some("type")}
+                    if body[1..3] != stock_locate.to_be_bytes() {return Some("stock_locate")}
+                    if body[3..5] != tracking_number.to_be_bytes() {return Some("tracking_number")}
+                    if *timestamp >= 1<<48 || body[5..11] != timestamp.to_be_bytes()[2..] {return Some("timestamp")}
+                    $(if !$field.matches(&body[$at..]) {return Some(stringify!($field))})+
+                    None
                 },)+
             }
         };

@@ -1,11 +1,19 @@
 [package]
 name = "lunary"
-version = "0.3.1"
+version = "1.0.0"
+rust-version = "1.93"
 authors = ["Lunyn <contact@lunyn.com>"]
 edition = "2024"
 license = "AGPL-3.0-or-later"
-description = "Safe, zero-dependency Nasdaq TotalView-ITCH 5.0 parser with borrowed low-latency streaming and bounded-memory ordered replay."
+description = "Safe Rust decoder for Nasdaq TotalView-ITCH 5.0 with validated streaming, archive scanning and MoldUDP64 sequence checks."
 readme = "README.md"
+default-run = "lunary"
+include = [
+    "/src/**/*.rs", "/examples/*.rs", "/tests/*.rs", "/tests/data/mixed.itch",
+    "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
+    "/docs/*.md", "/docs/lunarybench.png",
+    "/docs/verification/README.md", "/docs/verification/????????.txt",
+]
 repository = "https://github.com/Lunyn-HFT/lunary"
 keywords = ["itch", "nasdaq", "parser", "hft", "trading"]
 categories = ["parsing", "finance", "network-programming"]
@@ -13,6 +21,10 @@ categories = ["parsing", "finance", "network-programming"]
 [lib]
 name = "lunary"
 path = "src/lib.rs"
+
+[[bin]]
+name = "lunary"
+path = "src/bin/lunary/main.rs"
 
 [[bin]]
 name = "itch-bench"
@@ -35,4 +47,8 @@ test = true
 
 [[example]]
 name = "verify_day"
+test = true
+
+[[example]]
+name = "verify_capture"
 test = true

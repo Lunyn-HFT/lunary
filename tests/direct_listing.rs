@@ -50,13 +50,13 @@ fn direct_listing_wire_layout() {
     let decoded = MessageRef::decode(&buf[2..]).unwrap();
     assert_eq!(decoded.to_owned(), Message::DirectListing(expected.clone()));
 
-    let mut replayed = Vec::new();
-    replay(buf.as_slice(), |m| {
-        replayed.push(m);
+    let mut scanned = Vec::new();
+    scan(&buf, Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
         Ok(())
     })
     .unwrap();
-    assert_eq!(replayed, vec![Message::DirectListing(expected)]);
+    assert_eq!(scanned, vec![Message::DirectListing(expected)]);
 
     // Declared length 35 (old wrong length) must fail with LengthMismatch { expected: 48 }.
     buf[1] = 35;
@@ -95,11 +95,11 @@ fn operational_halt_wire_layout() {
     live.finish().unwrap();
     assert_eq!(got, vec![Message::OperationalHalt(msg.to_owned())]);
 
-    let mut replayed = Vec::new();
-    replay(bytes.as_slice(), |m| {
-        replayed.push(m);
+    let mut scanned = Vec::new();
+    scan(bytes, Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
         Ok(())
     })
     .unwrap();
-    assert_eq!(replayed, got);
+    assert_eq!(scanned, got);
 }

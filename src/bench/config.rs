@@ -2,16 +2,25 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Validate and time Nasdaq TotalView-ITCH 5.0 file decoding with owned message delivery
+Time Nasdaq TotalView-ITCH 5.0 decoding. The default modes validate every frame.
+Use low-latency for streams or scan for blocks of file data.
 
 Usage: itch-bench [OPTIONS] <file> [mode] [max_size_mb]
+       itch-bench --mode <mode> --input <file> [max_size_mb]
+       itch-bench --mode trusted --input <file> [--selective]
 
 Arguments:
   <file>         Path to uncompressed ITCH 5.0 file
-  [mode]         low-latency, replay, or all [default: all]
+  [mode]         low-latency, scan, trusted, or all [default: all]
   [max_size_mb]  Explicit sample limit in MiB (default reads to EOF)
 
 Options:
+      --input <file>    File path instead of a positional argument
+      --mode <mode>     Select a mode explicitly. Trusted assumes complete local
+                        archives, skips validation and may panic on malformed data.
+                        Trusted rejects size limits. The default (all) runs
+                        low-latency and scan.
+      --selective       Trusted only. Read just timestamps instead of all fields
   -i, --iterations <N>  Timed iterations (1..=100000) [default: 1]
   -w, --warmup <N>      Warmup iterations (0..=100000) [default: 0]
       --json            Create a new results.json
@@ -41,7 +50,8 @@ impl OutputFormat {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     LowLatency,
-    Replay,
+    Scan,
+    Trusted,
     All,
 }
 
@@ -51,6 +61,7 @@ pub struct CliArgs {
     pub iterations: usize,
     pub warmup_iterations: usize,
     pub output_format: OutputFormat,
+    pub selective: bool,
     pub validate: bool,
     pub limit: Option<u64>,
 }
@@ -73,6 +84,9 @@ fn require_utf8(arg: &OsString, name: &str) -> Result<String, String> {
 
 pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, String> {
     let mut positional: Vec<OsString> = Vec::new();
+    let mut input = None;
+    let mut mode = None;
+    let mut selective = false;
     let mut iterations: u32 = 1;
     let mut warmup: u32 = 0;
     let mut json = false;
@@ -88,6 +102,25 @@ pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
                 "-V" | "--version" => return Ok(Action::Version),
                 "--" => {
                     end_opts = true;
+                    continue;
+                }
+                "--input" | "--mode" => {
+                    let slot = if flag == "--input" {
+                        &mut input
+                    } else {
+                        &mut mode
+                    };
+                    if slot.is_some() {
+                        return Err(format!("duplicate {flag}"));
+                    }
+                    *slot = Some(
+                        iter.next()
+                            .ok_or_else(|| format!("missing value for {flag}"))?,
+                    );
+                    continue;
+                }
+                "--selective" => {
+                    selective = true;
                     continue;
                 }
                 "-i" | "--iterations" => {
@@ -140,6 +173,15 @@ pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
     if json && csv {
         return Err("--json and --csv cannot be combined".into());
     }
+    if let Some(path) = input {
+        positional.insert(0, path);
+    }
+    if let Some(name) = mode {
+        if positional.is_empty() {
+            return Err("--mode requires an input file".into());
+        }
+        positional.insert(1, name);
+    }
     if positional.is_empty() || positional.len() > 3 {
         return Err("expected <file> [mode] [max_size_mb]".into());
     }
@@ -151,11 +193,12 @@ pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
     };
     let mode = match mode_str.as_str() {
         "low-latency" => Mode::LowLatency,
-        "replay" => Mode::Replay,
+        "scan" => Mode::Scan,
         "all" => Mode::All,
+        "trusted" => Mode::Trusted,
         other => {
             return Err(format!(
-                "invalid mode '{other}'; expected low-latency, replay, or all"
+                "invalid mode '{other}'; expected low-latency, scan, trusted, or all"
             ));
         }
     };
@@ -176,7 +219,14 @@ pub fn parse_from<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
         None => None,
     };
 
+    if selective && mode != Mode::Trusted {
+        return Err("--selective requires trusted mode".into());
+    }
+    if mode == Mode::Trusted && limit.is_some() {
+        return Err("trusted requires a complete archive".into());
+    }
     Ok(Action::Run(CliArgs {
+        selective,
         path,
         mode,
         iterations: iterations as usize,

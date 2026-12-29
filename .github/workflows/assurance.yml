@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check all Rust lockfiles against RustSec
@@ -24,7 +24,7 @@ jobs:
           tar xzf audit.tgz
           audit="$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit"
           cd "$GITHUB_WORKSPACE"
-          for lock in Cargo.lock fuzz/Cargo.lock tools/reference/Cargo.lock; do
+          for lock in Cargo.lock fuzz/Cargo.lock tools/reference/Cargo.lock tools/perf/session/Cargo.lock; do
             "$audit" audit --deny warnings --file "$lock"
           done
 
@@ -32,15 +32,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: nightly
+          cache: false
       - name: Run three 15-minute sanitizer campaigns
         run: bash tests/fuzz.sh extended
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: fuzz-reproducers

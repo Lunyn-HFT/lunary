@@ -41,3 +41,13 @@ Thumbs.db
 fuzz/artifacts/
 fuzz/corpus/
 fuzz/coverage/
+
+# Keep feed archives, capture exports and private test inputs outside commits.
+*.itch
+!tests/data/mixed.itch
+*.itch.gz
+*.txt.gz
+*.NASDAQ_ITCH50.gz
+*.pcap
+*.pcapng
+*.tsv

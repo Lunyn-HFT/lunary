@@ -66,11 +66,11 @@ fn fuzz(root: &Path) -> io::Result<()> {
         )?;
         fs::write(root.join(format!("udp/type_{tag}")), packet(1, frame))?;
     }
-    // Four blocks exercise slot reuse and parallel ordering.
-    for selector in [0u8, 128] {
+    // Exercise one-byte and multi-frame pushes over a long mixed stream.
+    for selector in [0u8, 63] {
         let mut seed = vec![selector];
         seed.extend(MIXED.repeat(270));
-        fs::write(root.join(format!("multi/workers_{selector}")), seed)?;
+        fs::write(root.join(format!("multi/chunks_{selector}")), seed)?;
     }
     Ok(())
 }

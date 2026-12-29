@@ -2,6 +2,21 @@
 //! trading calendars and order-book state belong to the consumer.
 use crate::{MessageRef, ParseError, Result};
 
+/// Field rules applied by validated entry points. Both policies check all
+/// supported types. Neither guesses the feed revision from message timestamps.
+///
+/// [Nasdaq's notice](https://www.nasdaqtrader.com/TraderNews.aspx?id=DTN2026-20)
+/// retires participant state `E`. The default still accepts it in historical files.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Validation {
+    /// Accept current codes plus historical participant state E.
+    #[default]
+    Compatible,
+    /// Apply the September 2026 participant codes A, W, S and D.
+    Current,
+}
+
 // TotalView-ITCH 5.0 appendices C and E. These codes include wire padding.
 const REASONS: &[&[u8; 4]] = &[
     b"    ", b"T1  ", b"T2  ", b"T5  ", b"T6  ", b"T8  ", b"T12 ", b"H4  ", b"H9  ", b"H10 ",
@@ -34,7 +49,16 @@ fn text(bytes: &[u8], field: &'static str) -> Result<()> {
 }
 #[inline]
 fn stock(bytes: &[u8; 8]) -> Result<()> {
-    text(bytes, "stock")
+    // Printable ASCII is 0x20..=0x7e. Test all eight bytes together.
+    // In order of increasing significance, valid bytes cannot carry or borrow
+    // across lanes. At the first invalid byte, the high bit is set in x for
+    // 0x80..=0xff, in the difference below 0x20, or in the sum at 0x7f.
+    let x = u64::from_ne_bytes(*bytes);
+    let outside = x | x.wrapping_sub(0x2020_2020_2020_2020) | x.wrapping_add(0x0101_0101_0101_0101);
+    check(
+        bytes[0] != b' ' && outside & 0x8080_8080_8080_8080 == 0,
+        "stock",
+    )
 }
 #[inline]
 fn prices(values: &[u32]) -> Result<()> {
@@ -45,6 +69,12 @@ impl MessageRef<'_> {
     /// Check time, text encoding, price bounds and message-specific codes.
     #[inline(always)]
     pub fn validate(&self) -> Result<()> {
+        self.validate_with(Validation::Compatible)
+    }
+
+    /// Apply an explicit field policy, including to a raw borrowed message.
+    #[inline(always)]
+    pub fn validate_with(&self, policy: Validation) -> Result<()> {
         if self.timestamp() >= 86_400_000_000_000 {
             return Err(ParseError::InvalidTimestamp {
                 value: self.timestamp(),
@@ -118,7 +148,8 @@ impl MessageRef<'_> {
                 )?;
                 // Preserve E (Excused/Withdrawn) from earlier ITCH 5.0 archives.
                 check(
-                    matches!(m.market_participant_state, 'A' | 'E' | 'W' | 'S' | 'D'),
+                    matches!(m.market_participant_state, 'A' | 'W' | 'S' | 'D')
+                        || (policy == Validation::Compatible && m.market_participant_state == 'E'),
                     "market participant state",
                 )
             }
@@ -174,18 +205,18 @@ impl MessageRef<'_> {
             }
             Self::CrossTrade(m) => {
                 stock(m.stock)?;
-                check("OCH".contains(m.cross_type), "cross type")?;
+                check(matches!(m.cross_type, 'O' | 'C' | 'H'), "cross type")?;
                 prices(&[m.cross_price])
             }
             Self::NetOrderImbalance(m) => {
                 stock(m.stock)?;
                 check(
-                    "BSNOP".contains(m.imbalance_direction),
+                    matches!(m.imbalance_direction, 'B' | 'S' | 'N' | 'O' | 'P'),
                     "imbalance direction",
                 )?;
-                check("OCHA".contains(m.cross_type), "cross type")?;
+                check(matches!(m.cross_type, 'O' | 'C' | 'H' | 'A'), "cross type")?;
                 check(
-                    "L123456789ABC ".contains(m.price_variation_indicator),
+                    matches!(m.price_variation_indicator, 'L' | '1'..='9' | 'A'..='C' | ' '),
                     "price variation",
                 )?;
                 prices(&[m.far_price, m.near_price, m.current_reference_price])

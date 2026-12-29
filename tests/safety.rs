@@ -199,3 +199,76 @@ fn unaligned_slices_and_empty_pushes_are_safe() {
     );
     assert_eq!(count, 2);
 }
+
+#[test]
+fn invalid_type_diagnostics_escape_control_bytes() {
+    let text = ParseError::InvalidMessageType(b'\n').to_string();
+    assert!(text.contains("0x0A"));
+    assert!(!text.contains('\n'));
+}
+
+#[test]
+fn scan_borrows_from_unaligned_input_and_stops_on_callback_error() {
+    let fixture = include_bytes!("data/mixed.itch");
+    let data = [&[0xff][..], &fixture[..]].concat();
+    let input = &data[1..];
+    let mut records = Vec::new();
+    let p = scan(input, Validation::Compatible, |m| {
+        records.push(m);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(p.messages, 23);
+    assert_eq!(p.bytes, input.len() as u64);
+    let mut offset = 0;
+    let mut found = false;
+    for record in records {
+        if let MessageRef::AddOrder(order) = record {
+            assert_eq!(order.stock.as_ptr(), input[offset + 2 + 24..].as_ptr());
+            found = true;
+        }
+        offset += record.to_owned().frame_len();
+    }
+    assert!(found);
+
+    // A callback can return a truncation error itself. Never buffer or retry it.
+    let fail = ParseError::TruncatedMessage {
+        expected: 7,
+        actual: 4,
+    };
+    let mut calls = 0;
+    let mut emit = |_: MessageRef<'_>| {
+        calls += 1;
+        if calls == 2 {
+            Err(fail.clone())
+        } else {
+            Ok(())
+        }
+    };
+    let frames = EVENT.repeat(3);
+    let error = scan(&frames, Validation::Current, &mut emit).unwrap_err();
+    assert_eq!(
+        error,
+        StreamError {
+            offset: 14,
+            error: fail.clone()
+        }
+    );
+    assert_eq!(calls, 2);
+    calls = 0;
+    let mut stream = LowLatency::new();
+    let e = stream
+        .push(&frames, |_| {
+            calls += 1;
+            if calls == 2 {
+                Err(fail.clone())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+    assert_eq!(e, error);
+    assert_eq!(calls, 2);
+    assert_eq!(stream.pending_bytes(), 0);
+    assert_eq!(stream.finish().unwrap_err(), error);
+}

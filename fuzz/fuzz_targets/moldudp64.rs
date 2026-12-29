@@ -47,6 +47,20 @@ fuzz_target!(|packet: &[u8]| {
         delivered += 1;
     });
     assert_eq!(result, with_messages);
+    // Consumer failures at packet boundaries or mid-batch leave the cursor unchanged.
+    if valid && !matches!(count, 0 | u16::MAX) {
+        let mut retry = Session::new(id, first);
+        let fail = first + u64::from(id[0]) % u64::from(count);
+        assert_eq!(
+            retry.try_accept_with(packet, |seq, _| if seq == fail { Err(()) } else { Ok(()) }),
+            Err(lunary::moldudp64::DeliveryError::Consumer {
+                sequence: fail,
+                error: ()
+            })
+        );
+        assert_eq!(retry.next_sequence(), first);
+        assert_eq!(retry.accept(packet), result);
+    }
     assert_eq!(delivered, if valid { n } else { 0 });
     assert_eq!(decoded.next_sequence(), session.next_sequence());
     assert_eq!(decoded.is_closed(), session.is_closed());

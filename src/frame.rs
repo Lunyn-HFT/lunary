@@ -28,13 +28,21 @@ pub(crate) fn size(data: &[u8]) -> Result<usize> {
         actual: data.len(),
     })?;
     let n = usize::from(u16::from_be_bytes(*prefix));
+    check_prefix(n, data.get(2).copied())?;
+    Ok(n + 2)
+}
+
+// Length validity is knowable one byte before type validity. Keep this
+// ordering also when the complete frame first fails in the decoder.
+#[inline]
+pub(crate) fn check_prefix(n: usize, kind: Option<u8>) -> Result<()> {
     if !possible_length(n) {
         return Err(ParseError::InvalidLength { declared: n });
     }
-    if let Some(&kind) = data.get(2) {
+    if let Some(kind) = kind {
         check_length(kind, n)?;
     }
-    Ok(n + 2)
+    Ok(())
 }
 
 #[inline]
@@ -57,4 +65,20 @@ fn first_slow(data: &[u8]) -> Result<&[u8]> {
         expected,
         actual: data.len(),
     })
+}
+
+/// Split only for immediate checked decoding. The decoder matches the tag
+/// and exact body size together, before validating fields or calling user code.
+/// Keep the original prefix rules for incomplete or malformed headers.
+#[inline]
+pub(crate) fn split_for_decode(data: &[u8]) -> Result<(&[u8], &[u8])> {
+    // The decoder needs the type byte and ten common header bytes.
+    if let [0, len, tail @ ..] = data
+        && let Some((body, rest)) = tail.split_at_checked(usize::from(*len))
+        && body.len() >= 11
+    {
+        return Ok((body, rest));
+    }
+    let body = first_slow(data)?;
+    Ok((body, &data[body.len() + 2..]))
 }

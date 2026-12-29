@@ -1,6 +1,8 @@
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Structural, field, consumer and reader errors. Inspect the variant for programmatic handling.
+#[non_exhaustive]
 pub enum ParseError {
     InvalidMessageType(u8),
     TruncatedMessage {
@@ -41,7 +43,7 @@ impl fmt::Display for ParseError {
                 write!(
                     f,
                     "Invalid message type: 0x{code:02X} ('{}')",
-                    *code as char
+                    char::from(*code).escape_default()
                 )
             }
             Self::TruncatedMessage { expected, actual } => {

@@ -1,26 +1,59 @@
 #![forbid(unsafe_code)]
 //! Validated [Nasdaq TotalView-ITCH 5.0] (September 14, 2026) file-frame parser.
-//! Both modes also accept the legacy participant state `E` (Excused/Withdrawn).
+//! By default the parser also accepts historical participant state `E`.
+//! Choose [`Validation::Current`] to reject it on a current feed.
 //!
 //! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
-//! Use [`replay`] / [`Replay`] for finite [`std::io::Read`] sources that can be read
-//! ahead without waiting for a callback.
+//! Use [`scan`] for a complete slice of frames already in memory.
+//! Use [`trusted::scan`] only for a verified archive whose bytes have not changed.
 //!
-//! The input to both modes is a sequence of two-byte big-endian lengths and
+//! Each of these accepts a sequence of two-byte big-endian lengths and
 //! ITCH bodies. Call [`LowLatency::finish`] at EOF to detect a truncated tail.
 //! Use [`MessageRef::decode`] for a single unframed body. Use [`moldudp64::Session`]
 //! to check downstream UDP datagrams. Feed gap recovery and order-book consistency belong to the caller.
 //!
 //! [Nasdaq TotalView-ITCH 5.0]: https://assets.ctfassets.net/mx0rke14e5yt/5Uz6MGJxbo4wRPou8KveFs/0c3143e52b4e9e586db7d9194c444326/9-14-26_TVITCH_5.0.pdf
+//!
+//! # Validated streaming
+//!
+//! ```
+//! use lunary::{LowLatency, MessageRef, Validation};
+//! let bytes = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+//! let mut stream = LowLatency::with_validation(Validation::Current);
+//! for chunk in bytes.chunks(5) {
+//!     stream.push(chunk, |event| {
+//!         if let MessageRef::SystemEvent(e) = event {
+//!             assert_eq!(e.event_code, 'O');
+//!         }
+//!         Ok(())
+//!     })?;
+//! }
+//! assert_eq!(stream.finish()?.messages, 1);
+//! # Ok::<(), lunary::StreamError>(())
+//! ```
+//!
+//! Timestamps are nanoseconds since midnight. Numeric prices retain their wire
+//! scale, including four decimal places for Price (4). Fixed ASCII fields
+//! retain their padding. Convenience accessors trim trailing ASCII spaces.
+//!
+//! # Boundaries
+//!
+//! A stream delivers a valid prefix and stops at the first error. A packet
+//! passes structural and field checks before any consumer runs. Checks do
+//! not detect every changed value, authenticate a sender or establish that an
+//! archive is complete. [`MessageRef::decode_raw`] skips field validation.
+//! [`trusted`] assumes correct framing and skips field checks for local archives.
 
-mod concurrent;
+/// Parse failures and field diagnostics.
 pub mod error;
 mod frame;
+/// Owned and borrowed records for every supported wire type.
 pub mod messages;
 pub mod moldudp64;
-mod replay;
 mod stream;
+pub mod trusted;
 mod validation;
+pub use validation::Validation;
 
 pub use error::{ParseError, Result};
 pub use messages::{
@@ -37,5 +70,4 @@ pub use messages::{
     StockDirectoryRef, StockTradingActionMessage, StockTradingActionRef, SystemEventMessage,
     SystemEventRef, ToOwnedMessage, TradeMessage, TradeRef, expected_length,
 };
-pub use replay::{Replay, replay};
-pub use stream::{LowLatency, Progress, StreamError, StreamResult};
+pub use stream::{LowLatency, Progress, StreamError, StreamResult, scan};

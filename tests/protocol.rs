@@ -82,6 +82,37 @@ fn fixture(kind: u8, n: u16) -> Vec<u8> {
 }
 
 #[test]
+fn validation_policy_applies_throughout_a_large_slice() {
+    let mut data = frame_for(b'L').repeat(10_000);
+    let offset = data.len() as u64;
+    let mut legacy = frame_for(b'L');
+    *legacy.last_mut().unwrap() = b'E';
+    data.extend(legacy);
+    data.extend(frame_for(b'S'));
+
+    let mut scanned = 0;
+    let failure = scan(&data, Validation::Current, |_| {
+        scanned += 1;
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(scanned, 10_000);
+    assert_eq!(failure.offset, offset);
+    assert_eq!(
+        failure.error,
+        ParseError::InvalidField {
+            field: "market participant state"
+        }
+    );
+    assert_eq!(
+        scan(&data, Validation::Compatible, |_| Ok(()))
+            .unwrap()
+            .messages,
+        10_002
+    );
+}
+
+#[test]
 fn all_wire_types_and_every_split() {
     let mut data = Vec::new();
     let mut expected = Vec::new();
@@ -119,7 +150,7 @@ fn all_wire_types_and_every_split() {
                 }
             );
             assert_eq!(
-                replay(bad.as_slice(), |_| Ok(())).unwrap_err(),
+                scan(&bad, Validation::Compatible, |_| Ok(())).unwrap_err(),
                 StreamError { offset: 0, error }
             );
             assert!(matches!(
@@ -151,15 +182,13 @@ fn all_wire_types_and_every_split() {
         assert_eq!(actual, expected, "split {split}");
     }
 
-    let mut replayed = Vec::new();
-    Replay::new(3)
-        .unwrap()
-        .run(data.as_slice(), |m| {
-            replayed.push(m);
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(replayed, expected);
+    let mut scanned = Vec::new();
+    scan(&data, Validation::Compatible, |m| {
+        scanned.push(m.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(scanned, expected);
 }
 
 #[test]
@@ -194,7 +223,7 @@ fn strict_validation_is_separate_from_framing() {
             })
         ));
         assert!(matches!(
-            replay(data.as_slice(), |_| Ok(())),
+            scan(&data, Validation::Compatible, |_| Ok(())),
             Err(StreamError {
                 offset: 0,
                 error: ParseError::InvalidField { .. },
@@ -211,7 +240,7 @@ fn strict_validation_is_separate_from_framing() {
             .and_then(|()| ll.finish())
             .is_ok();
         assert_eq!(ok, v < 86_400_000_000_000);
-        assert_eq!(replay(data.as_slice(), |_| Ok(())).is_ok(), ok);
+        assert_eq!(scan(&data, Validation::Compatible, |_| Ok(())).is_ok(), ok);
     }
 }
 
@@ -398,5 +427,48 @@ fn complete_and_fragmented_inputs_preserve_the_first_prefix_error() {
         let err = parser.push(&data, |_| unreachable!()).unwrap_err();
         assert!(matches!(err.error, ParseError::InvalidHeader { .. }));
         assert_eq!(err.offset, 0);
+    }
+}
+
+#[test]
+fn stock_validation_matches_scalar_for_all_adjacent_pairs() {
+    let mut frame = frame_for(b'A');
+    let body = &mut frame[2..];
+    // Cover borrow and carry propagation into each adjacent lane.
+    for i in 0..7 {
+        body[24..32].fill(b'Z');
+        for pair in 0..=u16::MAX {
+            body[24 + i..26 + i].copy_from_slice(&pair.to_be_bytes());
+            let expected = body[24].is_ascii_graphic()
+                && body[24..32].iter().all(|v| (b' '..=b'~').contains(v));
+            assert_eq!(
+                MessageRef::decode(body).is_ok(),
+                expected,
+                "pair {pair} at {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn framed_prefix_errors_are_independent_of_body_availability() {
+    let mut data = [0u8; 257];
+    for len in 0..=u8::MAX {
+        for kind in 0..=u8::MAX {
+            data[1] = len;
+            data[2] = kind;
+            if expected_length(kind) == Some(usize::from(len)) {
+                continue;
+            }
+            let mut stream = LowLatency::new();
+            let prefix = stream
+                .push(&data[..3], |_| panic!("invalid frame delivered"))
+                .unwrap_err();
+            let all = scan(&data, Validation::Compatible, |_| {
+                panic!("invalid frame delivered")
+            })
+            .unwrap_err();
+            assert_eq!(prefix, all, "type {kind}, length {len}");
+        }
     }
 }
