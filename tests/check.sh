@@ -6,5 +6,16 @@ for features in '' --no-default-features --all-features; do
     cargo clippy --locked --all-targets $features -- -D warnings
     cargo test --locked $features
 done
+
+# Run the documented examples with synthetic input.
+sample=tests/data/mixed.itch
+expected='messages=23 bytes=740 A_orders=1 A_shares=16909060'
+cargo run --quiet --locked --example local_scan -- "$sample" | grep -Fx "$expected"
+cargo run --quiet --locked --example local_scan -- "$sample" --preload | grep -Fx "$expected"
+cargo run --quiet --locked --example recover_gap | grep -Fx 'Committed 3 packets, next message 5'
+latency=$(cargo run --quiet --locked --example latency -- "$sample" 64)
+grep -F 'borrowed whole push (chunk=64 bytes) n=12 messages=23 ' <<< "$latency"
+grep -F 'owned whole push (chunk=64 bytes) n=12 messages=23 ' <<< "$latency"
+
 cargo test --locked --all-features --release
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --all-features --no-deps
