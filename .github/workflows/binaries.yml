@@ -2,8 +2,7 @@ name: CLI binaries
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_call:
 
 permissions:
   contents: read
