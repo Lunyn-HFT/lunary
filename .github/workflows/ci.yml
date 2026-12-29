@@ -25,7 +25,7 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/perf/session/Cargo.lock', 'tools/perf/session/Cargo.toml') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/perf/session/Cargo.lock', 'tools/perf/session/Cargo.toml') }}
           components: clippy, rustfmt
 
       - name: Run checks
@@ -49,7 +49,7 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
           cache-targets: false
           components: miri, rust-src
       - run: cargo miri test --locked --release --test safety
@@ -68,12 +68,12 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
           cache-workspaces: fuzz
       - name: Fuzz ITCH and MoldUDP64 with AddressSanitizer
         run: bash tests/fuzz.sh smoke
-      - name: Exclude the local parser from the fuzz dependency cache
-        run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary --release --target x86_64-unknown-linux-gnu
+      - name: Exclude local crates from the fuzz dependency cache
+        run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary -p lunary-fuzz --release --target x86_64-unknown-linux-gnu
 
   reference:
     runs-on: ubuntu-latest
@@ -87,7 +87,7 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/reference/Cargo.lock', 'tools/reference/Cargo.toml') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'tools/reference/Cargo.lock', 'tools/reference/Cargo.toml') }}
           cache-workspaces: |
             .
             tools/reference
@@ -97,11 +97,11 @@ jobs:
           cargo fmt --manifest-path tools/reference/Cargo.toml --check
           cargo clippy --locked --manifest-path tools/reference/Cargo.toml -- -D warnings
           bash tools/verify.sh
-      - name: Exclude the local parser from the reference dependency cache
+      - name: Exclude local crates from the reference dependency cache
         working-directory: tools/reference
         run: |
-          cargo clean --locked -p lunary
-          cargo clean --locked -p lunary --release
+          cargo clean --locked -p lunary -p lunary-reference
+          cargo clean --locked -p lunary -p lunary-reference --release
 
   performance:
     runs-on: ubuntu-latest
@@ -142,7 +142,7 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - run: cargo check --locked --all-features --all-targets
       - run: cargo package --locked
       - run: cargo package --locked --list | grep -Fx docs/lunarybench.png

@@ -41,12 +41,12 @@ jobs:
           cache: true
           cache-bin: false
           cache-on-failure: false
-          cache-key: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
+          cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
           cache-workspaces: fuzz
       - name: Run three 15-minute sanitizer campaigns
         run: bash tests/fuzz.sh extended
-      - name: Exclude the local parser from the fuzz dependency cache
-        run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary --release --target x86_64-unknown-linux-gnu
+      - name: Exclude local crates from the fuzz dependency cache
+        run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary -p lunary-fuzz --release --target x86_64-unknown-linux-gnu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
