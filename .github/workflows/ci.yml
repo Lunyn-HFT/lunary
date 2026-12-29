@@ -118,3 +118,4 @@ jobs:
           cache: false
       - run: cargo check --locked --all-features --all-targets
       - run: cargo package --locked
+      - run: cargo package --locked --list | grep -Fx docs/lunarybench.png

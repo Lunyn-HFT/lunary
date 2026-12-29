@@ -10,7 +10,8 @@ readme = "README.md"
 include = [
     "/src/**/*.rs", "/examples/*.rs", "/tests/*.rs", "/tests/data/mixed.itch",
     "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
-    "/docs/*.md", "/docs/verification/README.md", "/docs/verification/????????.txt",
+    "/docs/*.md", "/docs/lunarybench.png",
+    "/docs/verification/README.md", "/docs/verification/????????.txt",
 ]
 repository = "https://github.com/Lunyn-HFT/lunary"
 keywords = ["itch", "nasdaq", "parser", "hft", "trading"]

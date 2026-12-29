@@ -1,5 +1,6 @@
 //! Same harness for both revisions. All allocation and file reads precede timing.
 #![forbid(unsafe_code)]
+mod percentile;
 use lunary::{LowLatency, MessageRef, Progress};
 use std::{hint::black_box, time::Instant};
 
@@ -44,8 +45,8 @@ fn measure(input: &[u8], chunk: usize, target: usize, callback: impl FnMut(Messa
     let elapsed = start.elapsed();
     // The rate includes timing and histogram collection overhead.
     let rate = (expected.messages as f64 * repeats as f64) / elapsed.as_secs_f64() / 1e6;
-    let percentile = |bp: usize| {
-        let mut rank = (n * bp).div_ceil(10000);
+    let percentile = |bp| {
+        let mut rank = percentile::nearest_rank(n, bp);
         for (ns, &count) in bins.iter().enumerate() {
             if count >= rank {
                 return ns;

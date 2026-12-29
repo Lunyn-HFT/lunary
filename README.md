@@ -20,7 +20,7 @@ Pass an uncompressed ITCH file in place of the sample. Add `--preload` to load t
 
 ![Full decode in millions of messages per second. With eight independent ranges, Trusted peaked at 571.90 and LowLatency at 271.63. On one thread, Trusted reached 96.52, scan 68.15 and LowLatency 55.69.](docs/lunarybench.png)
 
-Each pass decoded every field in the [same Nasdaq session](docs/verification/10302019.txt) from memory. The [eight-thread runs](tools/perf/session/src/main.rs) processed independent ranges. The separate `scan` benchmark converted each record to an owned message. LowLatency and Trusted used borrowed records.
+Each pass decoded every field in the [same Nasdaq session](docs/verification/10302019.txt) from memory. The [eight-thread runs](https://github.com/Lunyn-HFT/lunary/blob/27540d04ce77344da9f4472340925146fb59d4cd/tools/perf/session/src/main.rs#L103-L200) processed independent ranges. The separate `scan` benchmark converted each record to an owned message. LowLatency and Trusted used borrowed records.
 
 ## License
 

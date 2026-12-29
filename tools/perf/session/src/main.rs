@@ -3,6 +3,8 @@
 //! RUSTFLAGS="-C target-cpu=native" cargo run --release --locked --manifest-path tools/perf/session/Cargo.toml -- DAY.itch
 //! Append --latency to measure 1 KiB pushes separately. Use taskset to restrict CPUs.
 mod fields;
+#[path = "../../percentile.rs"]
+mod percentile;
 #[path = "../../../../src/bench/wire.rs"]
 mod wire;
 
@@ -218,7 +220,7 @@ fn latency(data: &[u8], expected: Digest) {
         assert_eq!(p.finish().unwrap().bytes, data.len() as u64);
         assert_eq!(d, expected);
         lat.sort_unstable();
-        let q = |bp: usize| lat[(lat.len() * bp).div_ceil(10000) - 1];
+        let q = |bp| lat[percentile::nearest_rank(lat.len(), bp) - 1];
         println!(
             "{i},{},{},{},{},{},{},{}",
             lat.len(),
