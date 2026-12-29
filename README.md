@@ -27,6 +27,12 @@ cargo run --example local_scan -- tests/data/mixed.itch
 
 The example streams the file with `LowLatency`. Append `--preload` to read it into memory and use `scan`. For large files, add `--release` before `--example`.
 
+For new consumers, pass `Side`, `TradingState` and `Price4` to functions that need those values. This lets Rust catch a price passed as a share count or a trading state passed as an order side. The original fields remain available. Run [`typed_orders`](examples/typed_orders.rs) from this checkout to see `side()?`, `state()?` and `price4()?` on the bundled sample.
+
+```sh
+cargo run --example typed_orders
+```
+
 ## Throughput
 
 ![Full decode in millions of messages per second. With eight independent ranges, Trusted peaked at 571.90 and LowLatency at 271.63. On one thread, Trusted reached 96.52, scan 68.15 and LowLatency 55.69.](docs/lunarybench.png)

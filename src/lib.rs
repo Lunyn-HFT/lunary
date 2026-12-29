@@ -39,6 +39,7 @@
 //! Timestamps are nanoseconds since midnight. Numeric prices retain their wire
 //! scale, including four decimal places for Price (4). Fixed ASCII fields
 //! retain their padding. Convenience accessors trim trailing ASCII spaces.
+//! See [`typed`] for checked order sides, trading states and Price (4) values.
 //!
 //! # Boundaries
 //!
@@ -56,7 +57,9 @@ pub mod messages;
 pub mod moldudp64;
 mod stream;
 pub mod trusted;
+pub mod typed;
 mod validation;
+pub use typed::{Price4, Side, TradingState};
 pub use validation::{Validation, is_known_trading_reason};
 
 pub use error::{ParseError, Result};

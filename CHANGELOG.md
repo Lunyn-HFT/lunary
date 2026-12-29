@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Borrowed and owned messages now offer checked [typed accessors](src/typed.rs) for order sides, trading states and Price (4) fields. Existing fields and decoding rules are unchanged.
+  If an extension trait already defines a method with the same name and receiver, Rust prefers the inherent method. For an `AddOrderRef` value named `order`, call `MyOrderExt::side(&order)` to keep using your trait or `order.side()?` for Lunary's `Side`.
 - Opt into `Validation::AllowUnknownReasons` or `--validation allow-unknown-reasons` to preserve unfamiliar trading action reasons. The default still rejects them. See [delivery and recovery](docs/delivery.md).
 - `try_scan` and `LowLatency::try_push` preserve the callback error and failing frame offset.
 
