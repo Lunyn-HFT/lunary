@@ -131,7 +131,11 @@ fn current_policy_rejects_only_the_legacy_state_even_across_reads() {
     let offset = input.len();
     input.extend_from_slice(b"\0\x1aL\0\x01\0\0\0\0\0\0\0\0NSDQABCD    YNE");
     for mode in ["scan", "low-latency"] {
-        for args in [&[][..], &["--validation", "compatible"]] {
+        for args in [
+            &[][..],
+            &["--validation", "compatible"],
+            &["--validation", "allow-unknown-reasons"],
+        ] {
             assert!(file(mode, &input, args).status.success());
         }
         let current = ["--validation", "current"];
@@ -189,6 +193,7 @@ fn incompatible_or_repeated_options_fail_before_output() {
     for (mode, args) in [
         ("trusted", &["--validation", "current"][..]),
         ("trusted", &["--validation", "compatible"]),
+        ("trusted", &["--validation", "allow-unknown-reasons"]),
         ("scan", &["--validation", "unknown"]),
         ("scan", &["--validation"]),
         (
@@ -201,5 +206,29 @@ fn incompatible_or_repeated_options_fail_before_output() {
         let out = file(mode, MIXED, args);
         assert!(!out.status.success(), "{args:?}");
         assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn unknown_reason_requires_opt_in_and_survives_json() {
+    let halt = &b"\0\x19H\0\x01\0\x01\0\0\0\0\0\x01AAPL    H "[..];
+    let data = [halt, b"T1  ", halt, b"N1  ", halt, b"NEW1"].concat();
+    for mode in ["scan", "low-latency"] {
+        assert!(!file(mode, &data, &[]).status.success());
+        let out = file(
+            mode,
+            &data,
+            &["--validation", "allow-unknown-reasons", "--jsonl"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        let rows = records(&out);
+        let warnings = std::str::from_utf8(&out.stderr).unwrap();
+        assert_eq!(warnings.lines().count(), 1);
+        assert!(warnings.contains("N1  "));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["reason"], "T1  ");
+        assert_eq!(rows[1]["trading_state"], "H");
+        assert_eq!(rows[1]["reason"], "N1  ");
+        assert_eq!(rows[2]["reason"], "NEW1");
     }
 }

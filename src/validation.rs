@@ -2,8 +2,8 @@
 //! trading calendars and order-book state belong to the consumer.
 use crate::{MessageRef, ParseError, Result};
 
-/// Field rules applied by validated entry points. Both policies check all
-/// supported types. Neither guesses the feed revision from message timestamps.
+/// Field rules for all supported message types. Choose the policy from feed
+/// provenance. Message timestamps do not identify a feed revision.
 ///
 /// [Nasdaq's notice](https://www.nasdaqtrader.com/TraderNews.aspx?id=DTN2026-20)
 /// retires participant state `E`. The default still accepts it in historical files.
@@ -15,6 +15,10 @@ pub enum Validation {
     Compatible,
     /// Apply the September 2026 participant codes A, W, S and D.
     Current,
+    /// Apply compatible rules while preserving unlisted Stock Trading Action
+    /// reasons made of uppercase ASCII letters or digits with optional space padding.
+    /// Use [is_known_trading_reason] to flag these in the callback.
+    AllowUnknownReasons,
 }
 
 // TotalView-ITCH 5.0 appendices C and E. These codes include wire padding.
@@ -24,6 +28,30 @@ const REASONS: &[&[u8; 4]] = &[
     b"M2  ", b"T3  ", b"T7  ", b"R4  ", b"R9  ", b"C3  ", b"C4  ", b"C9  ", b"C11 ", b"MWCQ",
     b"R1  ", b"R2  ", b"IPOQ", b"IPOE",
 ];
+
+/// Whether an ITCH trading action reason is listed in Appendix C, including
+/// four spaces (reason unavailable). The four bytes include wire padding.
+pub fn is_known_trading_reason(reason: &[u8; 4]) -> bool {
+    REASONS.contains(&reason)
+}
+
+// A reason is informational. Only accept new codes with the same shape as
+// Appendix C entries, including space padding on the right.
+fn valid_reason(reason: &[u8; 4], policy: Validation) -> bool {
+    if policy != Validation::AllowUnknownReasons {
+        return is_known_trading_reason(reason);
+    }
+    let mut padding = false;
+    for &byte in reason {
+        if byte == b' ' {
+            padding = true;
+        } else if padding || !(byte.is_ascii_uppercase() || byte.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
 const SUBTYPES: &[&[u8; 2]] = &[
     b"A ", b"AI", b"B ", b"C ", b"CB", b"CF", b"CL", b"CM", b"CO", b"CT", b"CU", b"CW", b"D ",
     b"E ", b"EG", b"EI", b"EM", b"EN", b"EU", b"F ", b"FI", b"FL", b"G ", b"I ", b"IR", b"IW",
@@ -129,7 +157,7 @@ impl MessageRef<'_> {
                 check("HPQT".contains(m.trading_state), "trading state")?;
                 // ITCH specifies an Alpha byte here without assigning a value.
                 check(m.reserved.is_ascii(), "reserved")?;
-                check(REASONS.contains(&m.reason), "reason")
+                check(valid_reason(m.reason, policy), "reason")
             }
             Self::RegShoRestriction(m) => {
                 stock(m.stock)?;
@@ -149,7 +177,10 @@ impl MessageRef<'_> {
                 // Preserve E (Excused/Withdrawn) from earlier ITCH 5.0 archives.
                 check(
                     matches!(m.market_participant_state, 'A' | 'W' | 'S' | 'D')
-                        || (policy == Validation::Compatible && m.market_participant_state == 'E'),
+                        || (matches!(
+                            policy,
+                            Validation::Compatible | Validation::AllowUnknownReasons
+                        ) && m.market_participant_state == 'E'),
                     "market participant state",
                 )
             }

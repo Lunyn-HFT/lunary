@@ -472,3 +472,39 @@ fn framed_prefix_errors_are_independent_of_body_availability() {
         }
     }
 }
+
+#[test]
+fn allowing_new_reasons_preserves_trading_state_and_wire_checks() {
+    let mut frame = frame_for(b'H');
+    let policy = Validation::AllowUnknownReasons;
+    let check = |bytes: &[u8], policy| scan(bytes, policy, |_| Ok(()));
+    for (code, listed) in [
+        (b"    ", true),
+        (b"T1  ", true),
+        (b"MWC1", true),
+        (b"N1  ", false),
+        (b"NEW1", false),
+    ] {
+        frame[23..].copy_from_slice(code);
+        assert!(check(&frame, policy).is_ok());
+        assert_eq!(is_known_trading_reason(code), listed);
+        for strict in [Validation::Compatible, Validation::Current] {
+            assert_eq!(check(&frame, strict).is_ok(), listed);
+        }
+    }
+    frame[21] = b'?';
+    assert_eq!(
+        check(&frame, policy).unwrap_err().error,
+        ParseError::InvalidField {
+            field: "trading state"
+        }
+    );
+    frame[21] = b'H';
+    for bad in [b" NEW", b"N W1", b"new1", b"NEW!", b"BAD\0", b"\xffEW1"] {
+        frame[23..].copy_from_slice(bad);
+        assert_eq!(
+            check(&frame, policy).unwrap_err().error,
+            ParseError::InvalidField { field: "reason" }
+        );
+    }
+}

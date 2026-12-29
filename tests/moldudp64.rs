@@ -401,3 +401,55 @@ fn sequence_continues_across_midnight() {
     }
     assert_eq!(session.next_sequence(), 42);
 }
+
+#[test]
+fn unknown_halt_reason_is_delivered_only_by_opt_in() {
+    use lunary::{LowLatency, MessageRef, Validation, is_known_trading_reason};
+
+    let halt = b"\0\x19H\0\x01\0\x01\0\0\0\0\0\x01AAPL    H NEW1";
+    let frames = [ONE, halt, ONE].concat();
+    let datagram = packet(7, 3, &frames);
+    let mut strict = Session::new(ID, 7);
+    for _ in 0..2 {
+        assert_eq!(
+            strict.accept_with(&datagram, |_| panic!("partial delivery")),
+            Err(InvalidFrame(StreamError {
+                offset: 14,
+                error: ParseError::InvalidField { field: "reason" },
+            }))
+        );
+        assert_eq!(strict.next_sequence(), 7);
+    }
+
+    let policy = Validation::AllowUnknownReasons;
+    let mut stream = LowLatency::with_validation(policy);
+    let mut delivered = Vec::new();
+    for byte in frames.chunks(1) {
+        stream
+            .push(byte, |m| {
+                delivered.push(m.to_owned());
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(stream.finish().unwrap().messages, 3);
+    let saved = strict.with_validation(policy).checkpoint();
+    let mut session = Session::from_checkpoint(saved);
+    let mut packet_messages = Vec::new();
+    let _ = session
+        .accept_with(&datagram, |m| packet_messages.push(m))
+        .unwrap();
+    assert_eq!(session.next_sequence(), 10);
+    let MessageRef::StockTradingAction(action) = packet_messages[1] else {
+        panic!()
+    };
+    assert_eq!(action.trading_state, 'H');
+    assert_eq!(action.reason, b"NEW1");
+    assert!(!is_known_trading_reason(action.reason));
+    assert!(
+        packet_messages
+            .into_iter()
+            .map(|m| m.to_owned())
+            .eq(delivered)
+    );
+}
