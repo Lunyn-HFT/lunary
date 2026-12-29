@@ -1,0 +1,56 @@
+name: CLI binaries
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/binaries.yml
+      - src/bin/lunary/**
+      - tests/parser_cli.rs
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - .github/workflows/binaries.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+          - { runner: windows-2025, target: x86_64-pc-windows-msvc }
+          - { runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          toolchain: "1.93.0"
+          target: ${{ matrix.target }}
+          cache: false
+      - name: Build and test the release CLI
+        run: cargo test --locked --release --target ${{ matrix.target }} --test parser_cli
+      - name: Package Unix executable
+        if: runner.os != 'Windows'
+        run: tar -czf "lunary-$TARGET.tar.gz" -C "target/$TARGET/release" lunary
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        run: Compress-Archive -LiteralPath "target/$env:TARGET/release/lunary.exe" -DestinationPath "lunary-$env:TARGET.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lunary-${{ matrix.target }}
+          path: lunary-${{ matrix.target }}.*
+          if-no-files-found: error

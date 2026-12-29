@@ -1,0 +1,125 @@
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+const MIXED: &[u8] = include_bytes!("data/mixed.itch");
+const MODES: [&str; 3] = ["low-latency", "scan", "trusted"];
+
+fn cli() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_lunary"))
+}
+
+fn file(mode: &str, data: &[u8], args: &[&str]) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input file.itch");
+    std::fs::write(&path, data).unwrap();
+    cli()
+        .args(["--mode", mode, "--input"])
+        .arg(path)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn records(output: &Output) -> Vec<Value> {
+    std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn summary_and_json_cover_all_tags_in_order() {
+    let mut reference = None;
+    for mode in MODES {
+        let out = file(mode, MIXED, &[]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.starts_with(b"messages=23 bytes=740 elapsed_ms="));
+        let out = file(mode, MIXED, &["--jsonl"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty());
+        let rows = records(&out);
+        assert_eq!(rows.len(), 23);
+        let mut data = MIXED;
+        for row in &rows {
+            let tag = row["type"].as_str().unwrap().as_bytes();
+            assert_eq!(tag, &[data[2]]);
+            assert_eq!(row["timestamp"], 0x010203040506u64);
+            if tag == b"A" {
+                assert_eq!(row["stock"], "ABCD    ");
+                assert_eq!(row["order_reference_number"], 0x1122334455667788u64);
+                assert_eq!(row["price"], 0x0003_8205u32);
+            }
+            data = &data[2 + usize::from(data[1])..];
+        }
+        assert!(data.is_empty());
+        assert_eq!(
+            reference.get_or_insert_with(|| out.stdout.clone()),
+            &out.stdout
+        );
+    }
+}
+
+#[test]
+fn validated_pipes_report_first_error_after_valid_prefix() {
+    let mut data = MIXED[..14].repeat(2);
+    data[27] = b'?';
+    for mode in ["low-latency", "scan"] {
+        let mut child = cli()
+            .args(["--input", "-", "--jsonl", "--mode", mode])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&data).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("at byte 14"));
+        assert_eq!(records(&out).len(), 1);
+    }
+    let out = file("trusted", &data, &["--jsonl"]);
+    assert!(out.status.success());
+    assert_eq!(records(&out)[1]["event_code"], "?");
+}
+
+#[test]
+fn json_escapes_text_without_losing_bytes() {
+    let mut data = MIXED[..55].to_vec();
+    data[27..35].copy_from_slice(b"X\"\\Y    ");
+    for mode in MODES {
+        let out = file(mode, &data, &["--jsonl"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(records(&out)[1]["stock"], "X\"\\Y    ");
+    }
+    data[27..30].copy_from_slice(&[0, b'\n', 255]);
+    let out = file("trusted", &data, &["--jsonl"]);
+    assert_eq!(records(&out)[1]["stock"], "\0\n\u{ff}Y    ");
+}
+
+#[test]
+fn mode_is_explicit_and_partial_archives_fail() {
+    assert!(cli().arg("--help").output().unwrap().status.success());
+    assert_eq!(
+        cli().arg("--version").output().unwrap().stdout,
+        concat!("lunary ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+    for args in [
+        &["--input", "-"][..],
+        &["--mode", "trusted", "--input", "-"],
+        &["--mode", "scan", "--mode", "trusted", "--input", "-"],
+        &["--mode", "replay", "--input", "-"],
+    ] {
+        let out = cli().args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+    for mode in MODES {
+        for data in [&[][..], &MIXED[..MIXED.len() - 1]] {
+            let out = file(mode, data, &[]);
+            assert!(!out.status.success(), "{out:?}");
+            assert!(out.stdout.is_empty());
+        }
+    }
+}

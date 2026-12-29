@@ -183,3 +183,37 @@ pub fn scan_blocks(
         }
     }
 }
+
+/// Read a trusted archive in bounded blocks, carrying only a split frame.
+/// A consumer failure stops delivery even though scan_prefix visits the rest
+/// of the current buffer before it returns.
+pub fn trusted_blocks(
+    mut source: impl Read,
+    buf: &mut [u8],
+    mut emit: impl FnMut(lunary::trusted::Frame<'_>) -> lunary::Result<()>,
+) -> Result<Progress, String> {
+    let mut progress = Progress::default();
+    let mut left = 0;
+    loop {
+        let n =
+            read_at(&mut source, &mut buf[left..], progress.bytes).map_err(|e| e.to_string())?;
+        if n == 0 {
+            if left != 0 || progress.messages == 0 {
+                return Err("expected a nonempty complete archive".into());
+            }
+            return Ok(progress);
+        }
+        progress.bytes += n as u64;
+        let used = left + n;
+        let mut result = Ok(());
+        left = lunary::trusted::scan_prefix(&buf[..used], |frame| {
+            if result.is_ok() {
+                result = emit(frame);
+                progress.messages += 1;
+            }
+        })
+        .len();
+        result.map_err(|e| e.to_string())?;
+        buf.copy_within(used - left..used, 0);
+    }
+}

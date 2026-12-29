@@ -1,6 +1,11 @@
 # Changes
 
-## 1.0.0 candidate
+## 1.0.0
+
+### Command line
+
+- Run `lunary --mode scan --input DAY.itch` for a summary. Add `--jsonl` for one decoded record per line. Both validated modes accept standard input with `--input -`. Trusted requires a verified local file.
+- The latency tools calculate percentile ranks with widened integers, including on 32-bit targets. The packaged README now includes the benchmark chart.
 
 ### Validated scanning
 
@@ -14,7 +19,7 @@
 
 ### Migrating from 0.3.1
 
-- The `Replay` type, `replay()` function and worker pool have been removed. Use `LowLatency` for a reader or `scan` for a complete slice. Both deliver borrowed records in order. Use `to_owned()` to retain them. The CLI now accepts `--mode scan` and runs both validated paths by default.
+- The `Replay` type, `replay()` function and worker pool have been removed. Use `LowLatency` for a reader or `scan` for a complete slice. Both deliver borrowed records in order. Use `to_owned()` to retain them. `itch-bench` now accepts `--mode scan` and runs both validated paths by default. The new `lunary` CLI requires an explicit mode. Use `cargo run --bin itch-bench -- …` to run the benchmark from source.
 - Use Rust 1.93 or newer. Add fallback arms to exhaustive matches on `ParseError` and `PacketError`. Both enums are now non-exhaustive.
 - Existing constructors keep the compatible validation policy. Choose `Validation::Current` to reject retired participant state `E`.
 - `Session::accept_with` now advances the checkpoint after callbacks return. Use `try_accept_with` for fallible writes and `request_until` to encode a gap request. Resume saved state with `Session::from_checkpoint`. See [retry behavior](docs/delivery.md).

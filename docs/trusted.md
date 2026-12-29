@@ -29,7 +29,10 @@ fn added_shares(data: &[u8]) -> u64 {
 
 Use `frame.timestamp()`, `frame.stock_locate()`, `frame.tracking_number()` or `frame.msg_type()` directly for common fields. Call `frame.message()` once for a typed view. Strings borrow padded bytes, single-byte codes remain bytes and prices retain the original scale. Views can live as long as the input slice.
 
-The same loop powers `scan_prefix` for callers reading blocks. Keep its returned suffix and append the next read before resuming. At EOF the suffix must be empty. The CLI reuses a 1 MiB buffer and copies only the unfinished tail. It rejects empty files, incomplete tails and size caps. It consumes all fields in wire order by default or timestamps with `--selective`. It counts and checksums the results in the consumer. The library loop keeps neither counter nor checksum.
+The same loop powers `scan_prefix` for callers reading blocks. Keep its returned suffix and append the next read before resuming. At EOF the suffix must be empty. Both commands reuse a 1 MiB buffer, copy only the unfinished tail and reject empty files and incomplete tails.
+
+- `lunary --mode trusted --input DAY.itch` counts frames. Use `--jsonl` to decode and write every field.
+- `itch-bench --mode trusted --input DAY.itch` counts and checksums every field in wire order. Use `--selective` for timestamps alone. Trusted benchmarking rejects size caps.
 
 ## How to use the wire format efficiently
 

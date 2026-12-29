@@ -8,13 +8,22 @@ Lunary is a safe Rust parser for all 23 Nasdaq TotalView-ITCH 5.0 message types.
 
 ## Quickstart
 
-Count `AddOrder` messages and sum their shares in the bundled sample.
+Run the [Lunary CLI](https://github.com/Lunyn-HFT/lunary/releases/latest) on an uncompressed file. Choose `low-latency`, `scan` or `trusted`.
+
+```sh
+lunary --mode scan --input day.itch
+lunary --mode low-latency --input - --jsonl < day.itch
+```
+
+The default output shows message count, bytes and elapsed time. `--jsonl` writes one record per line, preserving wire units and text padding. Only the validated modes accept standard input. See [delivery and recovery](docs/delivery.md) for handling errors.
+
+From a source checkout, count `AddOrder` messages and sum their shares in the bundled sample.
 
 ```sh
 cargo run --release --example local_scan -- tests/data/mixed.itch
 ```
 
-Pass an uncompressed ITCH file in place of the sample. Add `--preload` to load the file once and use `scan`. See [delivery and recovery](docs/delivery.md) for error handling and MoldUDP64.
+Pass an uncompressed ITCH file in place of the sample. Add `--preload` to load the file once and use `scan`.
 
 ## Throughput
 

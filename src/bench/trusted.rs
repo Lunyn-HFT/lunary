@@ -1,6 +1,6 @@
 //! Keep trusted archive workloads out of the validated benchmark driver.
 use super::{BenchResult, CliArgs, black_box, open_regular, print_results, summarize};
-use lunary::trusted::{Frame, Message, scan_prefix};
+use lunary::trusted::{Frame, Message};
 use std::{io::Read, time::Instant};
 
 // Consume each field in wire order, including padding in fixed-width strings.
@@ -34,33 +34,16 @@ macro_rules! layouts {
 include!("../layouts.rs");
 
 fn pass(
-    mut file: impl Read,
+    file: impl Read,
     buf: &mut [u8],
     extract: impl Fn(Frame<'_>) -> u64,
 ) -> BenchResult<(u64, u64)> {
-    let mut count = 0;
     let mut digest = 0u64;
-    let mut left = 0;
-    loop {
-        let n = match file.read(&mut buf[left..]) {
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        if n == 0 {
-            if left != 0 || count == 0 {
-                return Err("expected a nonempty complete archive".into());
-            }
-            return Ok((count, digest));
-        }
-        let used = left + n;
-        left = scan_prefix(&buf[..used], |frame| {
-            count += 1;
-            digest = digest.rotate_left(11).wrapping_add(extract(frame));
-        })
-        .len();
-        buf.copy_within(used - left..used, 0);
-    }
+    let progress = super::driver::trusted_blocks(file, buf, |frame| {
+        digest = digest.rotate_left(11).wrapping_add(extract(frame));
+        Ok(())
+    })?;
+    Ok((progress.messages, digest))
 }
 
 pub(super) fn run(args: &CliArgs) -> BenchResult<()> {

@@ -7,6 +7,7 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 description = "Safe Rust decoder for Nasdaq TotalView-ITCH 5.0 with validated streaming, archive scanning and MoldUDP64 sequence checks."
 readme = "README.md"
+default-run = "lunary"
 include = [
     "/src/**/*.rs", "/examples/*.rs", "/tests/*.rs", "/tests/data/mixed.itch",
     "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
@@ -20,6 +21,10 @@ categories = ["parsing", "finance", "network-programming"]
 [lib]
 name = "lunary"
 path = "src/lib.rs"
+
+[[bin]]
+name = "lunary"
+path = "src/bin/lunary/main.rs"
 
 [[bin]]
 name = "itch-bench"
