@@ -7,6 +7,8 @@ Both policies check framing, timestamps and supported [ITCH 5.0](https://assets.
 - `Validation::Compatible` is the default. It accepts historical state `E` in participant messages (`L`). `Validation::Current` rejects that [retired state](https://www.nasdaqtrader.com/TraderNews.aspx?id=DTN2026-20). The execution tag `E` is valid under both.
 - Both require `B` in non-cross trades (`P`). [Older files](https://www.nasdaqtrader.com/TraderNews.aspx?id=dtn2014-26) from before the [July 2014 change](https://www.nasdaqtrader.com/TraderNews.aspx?id=dtn2014-17) can contain `S` and fail validation. Choose the revision from feed provenance. Timestamps do not identify the date.
 
+The CLI accepts `--validation compatible` (default) or `--validation current` with `scan` and `low-latency`. Trusted skips these checks. For JSON readers using binary64 numbers, add `--string-u64` to `--jsonl`. All eight-byte integers become decimal strings, including small values. Six-byte timestamps and smaller fields remain numeric.
+
 ## File and stream retries
 
 `LowLatency` stops on the first error. Earlier callbacks may have succeeded. Discard the failed stream. Call `finish()` at clean EOF to check the final fragment. Use `to_owned()` if you need to keep a record after the callback returns.
@@ -21,6 +23,8 @@ A frame or callback error reports the start of that frame. A reader error report
 
 Start a new session with a trusted ten-byte session ID and next **message** number. For restarts, persist `session.checkpoint()` with the output, including at session end. Use `Session::from_checkpoint(saved)` to retain validation rules, duplicate history and closed state.
 
+Scope saved state to the venue, product, feed, trading date and session. [Nasdaq’s overnight feed](https://www.nasdaq.com/docs/nasdaq-global-trading-hours-faqs#page=5) crosses midnight. Keep the sequence through midnight and rebuild symbol mappings on session change. A stock locate can be reassigned.
+
 Supply one complete [MoldUDP64](https://nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf) downstream payload per call. An invalid packet emits nothing and preserves the cursor. Frame offsets start after the 20-byte header.
 
 | API | When the cursor advances |
@@ -34,5 +38,7 @@ A retry after callback failure delivers the **whole packet** again. Earlier writ
 - On `Gap`, hold the packet. Send `request_until(received)` to a trusted recovery server. Validate partial replies through the same session and repeat until caught up. Retry the held packet. Bound retries and resynchronize if recovery stalls.
 - `Duplicate` matches the most recently accepted data range by start and count. An older copy may be `OutOfOrder`. Neither verifies byte equality. An `Overlap` can include unseen records. Recover from the trusted next number.
 - Heartbeats and end markers do not consume numbers. A matching end closes the session and can be repeated. Investigate invalid bytes, a wrong session or overflow before continuing.
+
+Run `cargo run --example recover_gap` to see [bounded recovery](../examples/recover_gap.rs) with synthetic replies. The example stages a copy of the cursor until the packet and checkpoint are saved together. A real receiver must also set a request deadline, stop reporting current data while a gap remains, and reload durable state after an uncertain write.
 
 Lunary cannot authenticate the sender, detect every missing frame or identify a plausible but incorrect price. The caller owns input integrity, sockets, A/B arbitration, recovery and book state. See the [recovery tests](../tests/recovery.rs) and [packet tests](../tests/moldudp64.rs).

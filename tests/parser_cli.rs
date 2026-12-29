@@ -123,3 +123,83 @@ fn mode_is_explicit_and_partial_archives_fail() {
         }
     }
 }
+
+#[test]
+fn current_policy_rejects_only_the_legacy_state_even_across_reads() {
+    // Split the participant frame after its length at the 64 KiB read boundary.
+    let mut input = MIXED[..14].repeat(4681);
+    let offset = input.len();
+    input.extend_from_slice(b"\0\x1aL\0\x01\0\0\0\0\0\0\0\0NSDQABCD    YNE");
+    for mode in ["scan", "low-latency"] {
+        for args in [&[][..], &["--validation", "compatible"]] {
+            assert!(file(mode, &input, args).status.success());
+        }
+        let current = ["--validation", "current"];
+        let out = file(mode, &input, &current);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains(&format!("at byte {offset}")), "{error}");
+        assert!(error.contains("market participant state"));
+        // The execution tag E remains valid.
+        assert!(file(mode, MIXED, &current).status.success());
+    }
+}
+
+#[test]
+fn decimal_strings_preserve_every_eight_byte_field_and_only_those_fields() {
+    let mut data = MIXED.to_vec();
+    data.extend_from_slice(b"\0\x13D\0\x01\0\0\0\0\0\0\0\0");
+    data.extend_from_slice(&u64::MAX.to_be_bytes());
+    let mut expected = records(&file("scan", &data, &["--jsonl"]));
+    for row in &mut expected {
+        let cross = row["type"] == "Q";
+        for (field, value) in row.as_object_mut().unwrap() {
+            if matches!(
+                field.as_str(),
+                "order_reference_number"
+                    | "original_order_reference_number"
+                    | "new_order_reference_number"
+                    | "match_number"
+                    | "level1"
+                    | "level2"
+                    | "level3"
+                    | "paired_shares"
+                    | "imbalance_shares"
+                    | "near_execution_time"
+            ) || (cross && field == "shares")
+            {
+                *value = Value::String(value.as_u64().unwrap().to_string());
+            }
+        }
+    }
+    assert_eq!(
+        expected[23]["order_reference_number"],
+        "18446744073709551615"
+    );
+    for mode in MODES {
+        let out = file(mode, &data, &["--jsonl", "--string-u64"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(records(&out), expected);
+    }
+}
+
+#[test]
+fn incompatible_or_repeated_options_fail_before_output() {
+    for (mode, args) in [
+        ("trusted", &["--validation", "current"][..]),
+        ("trusted", &["--validation", "compatible"]),
+        ("scan", &["--validation", "unknown"]),
+        ("scan", &["--validation"]),
+        (
+            "scan",
+            &["--validation", "current", "--validation", "compatible"],
+        ),
+        ("low-latency", &["--string-u64"]),
+        ("low-latency", &["--jsonl", "--string-u64", "--string-u64"]),
+    ] {
+        let out = file(mode, MIXED, args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+}

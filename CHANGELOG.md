@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Both validated CLI modes accept `--validation compatible|current`. The default remains compatible. Use `--jsonl --string-u64` in any mode to quote eight-byte integers for readers with limited numeric precision.
+- The [archive and capture checks](docs/verification/README.md) can require an expected SHA-256 or a MoldUDP64 end marker. The [recovery example](examples/recover_gap.rs) demonstrates bounded requests and saving a packet with its checkpoint.
+- The optional `allocator` feature now uses `mimalloc` 3.7. If your project links `mimalloc` 0.1.x, upgrade it or leave Lunary’s `allocator` feature disabled.
+
 ## 1.0.0
 
 ### Command line
