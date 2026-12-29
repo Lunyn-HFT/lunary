@@ -10,6 +10,8 @@ The scanner assumes the high length byte is zero. It skips tag/length agreement,
 
 ## Read only the required fields
 
+The sample in the source tree contains one add order of each type. Sum shares from both `AddOrder` (`A`) and `AddOrderWithMpid` (`F`).
+
 ```rust
 use lunary::trusted::{Message, scan};
 
@@ -25,6 +27,9 @@ fn added_shares(data: &[u8]) -> u64 {
     });
     total
 }
+
+let sample = include_bytes!("../tests/data/mixed.itch");
+assert_eq!(added_shares(sample), 33_818_120);
 ```
 
 Use `frame.timestamp()`, `frame.stock_locate()`, `frame.tracking_number()` or `frame.msg_type()` directly for common fields. Call `frame.message()` once for a typed view. Strings borrow padded bytes, single-byte codes remain bytes and prices retain the original scale. Views can live as long as the input slice.

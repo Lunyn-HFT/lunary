@@ -15,6 +15,9 @@
 //! });
 //! assert_eq!(events, [(1, b'O')]);
 //! ```
+//!
+// Benchmark baselines compile from an archive of src/ alone.
+#![cfg_attr(doc, doc = include_str!("../docs/trusted.md"))]
 
 /// A borrowed body, including its type byte. Header access does not dispatch
 /// on the tag. Use [`Frame::message`] for layout-specific fields.

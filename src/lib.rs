@@ -20,15 +20,17 @@
 //! use lunary::{LowLatency, MessageRef, Validation};
 //! let bytes = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
 //! let mut stream = LowLatency::with_validation(Validation::Current);
+//! let mut code = None;
 //! for chunk in bytes.chunks(5) {
 //!     stream.push(chunk, |event| {
 //!         if let MessageRef::SystemEvent(e) = event {
-//!             assert_eq!(e.event_code, 'O');
+//!             code = Some(e.event_code);
 //!         }
 //!         Ok(())
 //!     })?;
 //! }
 //! assert_eq!(stream.finish()?.messages, 1);
+//! assert_eq!(code, Some('O'));
 //! # Ok::<(), lunary::StreamError>(())
 //! ```
 //!
