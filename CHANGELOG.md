@@ -1,11 +1,16 @@
 # Changes
 
-## Unreleased
+## 1.1.0
 
-- Borrowed and owned messages now offer checked [typed accessors](src/typed.rs) for order sides, trading states and Price (4) fields. Existing fields and decoding rules are unchanged.
-  If an extension trait already defines a method with the same name and receiver, Rust prefers the inherent method. For an `AddOrderRef` value named `order`, call `MyOrderExt::side(&order)` to keep using your trait or `order.side()?` for Lunary's `Side`.
-- Opt into `Validation::AllowUnknownReasons` or `--validation allow-unknown-reasons` to preserve unfamiliar trading action reasons. The default still rejects them. See [delivery and recovery](docs/delivery.md).
-- `try_scan` and `LowLatency::try_push` preserve the callback error and failing frame offset.
+### Checked fields
+
+- Read order sides, trading states and all 18 Price (4) fields on borrowed and owned records with checked accessors such as `side()?`, `state()?` and `price4()?`. The [typed orders example](examples/typed_orders.rs) shows how to keep prices distinct from share counts. `Price4::raw()` returns the exact integer in ten-thousandths.
+- Existing fields remain public. If an extension trait already defines a method with the same name and receiver, Rust prefers the inherent method. For an `AddOrderRef` value named `order`, call `MyOrderExt::side(&order)` to keep using your trait.
+
+### Feed delivery
+
+- `try_scan` and `LowLatency::try_push` preserve the original callback error and the byte offset of the failing frame. Match `TryStreamError::Consumer` to distinguish it from a parser error. Earlier successful callbacks are not rolled back.
+- Opt into `Validation::AllowUnknownReasons` or use `--validation allow-unknown-reasons` in the CLI's `scan` and `low-latency` modes to preserve unlisted Stock Trading Action reasons. Use `is_known_trading_reason` to flag them. The default still rejects unlisted reasons, and every validation policy rejects unknown trading states. See [delivery and recovery](docs/delivery.md).
 
 ## 1.0.1
 
