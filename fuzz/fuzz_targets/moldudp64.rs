@@ -1,7 +1,7 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use lunary::MessageRef;
 use lunary::moldudp64::{Packet, PacketError, Session};
+use lunary::{MessageRef, Validation};
 
 fuzz_target!(|packet: &[u8]| {
     let Some((header, mut bytes)) = packet.split_first_chunk::<20>() else {
@@ -12,6 +12,12 @@ fuzz_target!(|packet: &[u8]| {
         return;
     };
     let id = header[..10].try_into().unwrap();
+    let policy = match header[0] % 3 {
+        0 => Validation::Current,
+        1 => Validation::AllowUnknownReasons,
+        _ => Validation::Compatible,
+    };
+    let session_at = |seq| Session::new(id, seq).with_validation(policy);
     let first = u64::from_be_bytes(header[10..18].try_into().unwrap());
     let count = u16::from_be_bytes(header[18..].try_into().unwrap());
 
@@ -23,7 +29,7 @@ fuzz_target!(|packet: &[u8]| {
             break;
         };
         if MessageRef::decode_raw(body)
-            .and_then(|m| m.validate())
+            .and_then(|m| m.validate_with(policy))
             .is_err()
         {
             break;
@@ -35,21 +41,24 @@ fuzz_target!(|packet: &[u8]| {
         0 | u16::MAX => packet.len() == 20,
         _ => bytes.is_empty() && n == usize::from(count) && first.checked_add(n as u64).is_some(),
     };
-    let mut session = Session::new(id, first);
+    let mut session = session_at(first);
     let result = session.accept(packet);
-    let mut decoded = Session::new(id, first);
+    let mut decoded = session_at(first);
     let mut delivered = 0usize;
     let mut pending = &packet[20..];
     let with_messages = decoded.accept_with(packet, |msg| {
         let end = 2 + usize::from(pending[1]);
-        assert_eq!(MessageRef::decode(&pending[2..end]).unwrap(), msg);
+        assert_eq!(
+            MessageRef::decode_with(&pending[2..end], policy).unwrap(),
+            msg
+        );
         pending = &pending[end..];
         delivered += 1;
     });
     assert_eq!(result, with_messages);
     // Consumer failures at packet boundaries or mid-batch leave the cursor unchanged.
     if valid && !matches!(count, 0 | u16::MAX) {
-        let mut retry = Session::new(id, first);
+        let mut retry = session_at(first);
         let fail = first + u64::from(id[0]) % u64::from(count);
         assert_eq!(
             retry.try_accept_with(packet, |seq, _| if seq == fail { Err(()) } else { Ok(()) }),
@@ -94,7 +103,7 @@ fuzz_target!(|packet: &[u8]| {
         Err(_) => assert_eq!(session.next_sequence(), first),
     }
     if valid && first > 0 {
-        let mut behind = Session::new(id, first - 1);
+        let mut behind = session_at(first - 1);
         assert_eq!(
             behind.accept(packet),
             Err(PacketError::Gap {

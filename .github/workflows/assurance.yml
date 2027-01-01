@@ -30,7 +30,7 @@ jobs:
 
   extended-fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
           cache-on-failure: false
           cache-key: deps-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'fuzz/Cargo.lock', 'fuzz/Cargo.toml', 'tests/fuzz.sh') }}
           cache-workspaces: fuzz
-      - name: Run three 15-minute sanitizer campaigns
+      - name: Run four 15-minute sanitizer campaigns
         run: bash tests/fuzz.sh extended
       - name: Exclude local crates from the fuzz dependency cache
         run: cargo clean --locked --manifest-path fuzz/Cargo.toml -p lunary -p lunary-fuzz --release --target x86_64-unknown-linux-gnu

@@ -66,6 +66,26 @@ fn fuzz(root: &Path) -> io::Result<()> {
         )?;
         fs::write(root.join(format!("udp/type_{tag}")), packet(1, frame))?;
     }
+    // Each policy sees the same unlisted reason and retired participant state.
+    for (i, &selector) in [0u8, 64, 128].iter().enumerate() {
+        for frame in frames().into_iter().filter(|f| matches!(f[2], b'H' | b'L')) {
+            let mut body = frame.to_vec();
+            let n = body.len();
+            if body[2] == b'H' {
+                body[n - 4..].copy_from_slice(b"Z9  ");
+            } else {
+                body[n - 1] = b'E';
+            }
+            let name = format!("policy_{i}_{}", body[2]);
+            fs::write(
+                root.join("small").join(&name),
+                [&[selector][..], &body].concat(),
+            )?;
+            let mut udp = packet(1, &body);
+            udp[0] = [2, 0, 1][i];
+            fs::write(root.join("udp").join(name), udp)?;
+        }
+    }
     // Exercise one-byte and multi-frame pushes over a long mixed stream.
     for selector in [0u8, 63] {
         let mut seed = vec![selector];
