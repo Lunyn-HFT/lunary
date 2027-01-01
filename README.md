@@ -17,7 +17,7 @@ The default `scan` mode uses bounded memory and prints message count, bytes and 
 
 ## Rust library
 
-Run `cargo add lunary`. For a file or blocking reader, [`try_read`](https://docs.rs/lunary/latest/lunary/fn.try_read.html) handles buffering, retries interrupted reads and checks the final frame at EOF. It preserves callback errors. The [file example](examples/local_scan.rs) counts Add Orders and sums their shares. Run it from a checkout with the bundled sample.
+Run `cargo add lunary`. For a file or blocking reader, [`try_read`](https://docs.rs/lunary/latest/lunary/fn.try_read.html) handles buffering, retries interrupted reads and checks the final frame at EOF. It preserves callback errors. The [file example](examples/local_scan.rs) counts only type `A` Add Orders and sums their shares. It excludes type `F` orders with MPID attribution. Run it from a checkout with the bundled sample.
 
 ```sh
 cargo run --example local_scan -- tests/data/mixed.itch

@@ -24,8 +24,11 @@ impl std::error::Error for StreamError {
 
 pub type StreamResult<T> = std::result::Result<T, StreamError>;
 
-/// A stream failed validation or its consumer rejected a record.
-/// Both offsets point to the first length byte of the failing frame.
+/// An error while reading, validating or delivering a frame.
+///
+/// Parser and consumer errors report the first length byte of the failing frame.
+/// A reader error from [`try_read`] reports the number of bytes received, which
+/// can fall inside a frame. Resume from the last committed frame boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TryStreamError<E> {
     Stream(StreamError),
