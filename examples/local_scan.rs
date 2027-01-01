@@ -1,11 +1,10 @@
 //! Count type A orders in an uncompressed ITCH file.
 //! Usage: cargo run --release --example local_scan -- FILE [--preload]
 #![forbid(unsafe_code)]
-use lunary::{LowLatency, MessageRef, Validation, scan};
+use lunary::{MessageRef, Validation, scan, try_read};
 use std::{
     env,
     fs::{self, File},
-    io::{BufRead, BufReader, ErrorKind},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut adds = 0u64;
     let mut shares = 0u128;
-    let mut count = |record: MessageRef<'_>| {
+    let count = |record: MessageRef<'_>| {
         if let MessageRef::AddOrder(order) = record {
             adds += 1;
             shares += u128::from(order.shares);
@@ -32,21 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let data = fs::read(path)?;
         scan(&data, Validation::Compatible, count)?
     } else {
-        let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
-        let mut stream = LowLatency::new();
-        loop {
-            let data = match reader.fill_buf() {
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                result => result?,
-            };
-            if data.is_empty() {
-                break;
-            }
-            stream.push(data, &mut count)?;
-            let n = data.len();
-            reader.consume(n);
-        }
-        stream.finish()?
+        try_read(File::open(path)?, Validation::Compatible, count)?
     };
     println!(
         "messages={} bytes={} A_orders={adds} A_shares={shares}",

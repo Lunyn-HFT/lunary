@@ -24,3 +24,10 @@ path = "fuzz_targets/moldudp64.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false

@@ -1,6 +1,6 @@
 //! Nasdaq TotalView-ITCH 5.0, September 14, 2026. Feed-wide sequencing,
 //! trading calendars and order-book state belong to the consumer.
-use crate::{MessageRef, ParseError, Result};
+use crate::{MessageRef, ParseError, Price4, Result};
 
 /// Field rules for all supported message types. Choose the policy from feed
 /// provenance. Message timestamps do not identify a feed revision.
@@ -90,7 +90,10 @@ fn stock(bytes: &[u8; 8]) -> Result<()> {
 }
 #[inline]
 fn prices(values: &[u32]) -> Result<()> {
-    check(values.iter().all(|p| *p <= 2_000_000_000), "price (4)")
+    for &raw in values {
+        Price4::try_from(raw)?;
+    }
+    Ok(())
 }
 
 impl MessageRef<'_> {
@@ -154,7 +157,7 @@ impl MessageRef<'_> {
             }
             Self::StockTradingAction(m) => {
                 stock(m.stock)?;
-                check("HPQT".contains(m.trading_state), "trading state")?;
+                m.state()?;
                 // ITCH specifies an Alpha byte here without assigning a value.
                 check(m.reserved.is_ascii(), "reserved")?;
                 check(valid_reason(m.reason, policy), "reason")
@@ -214,13 +217,13 @@ impl MessageRef<'_> {
             }
             Self::AddOrder(m) => {
                 stock(m.stock)?;
-                check(matches!(m.buy_sell_indicator, 'B' | 'S'), "side")?;
+                m.side()?;
                 prices(&[m.price])
             }
             Self::AddOrderWithMpid(m) => {
                 stock(m.stock)?;
                 text(m.attribution, "attribution")?;
-                check(matches!(m.buy_sell_indicator, 'B' | 'S'), "side")?;
+                m.side()?;
                 prices(&[m.price])
             }
             Self::OrderExecutedWithPrice(m) => {

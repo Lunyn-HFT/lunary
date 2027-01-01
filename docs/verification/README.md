@@ -17,6 +17,12 @@ The command prints the revision, tree and toolchain. Synthetic tests cover all 2
 
 For complete uncompressed frames, `bash tools/reference/check.sh sample.itch` compares decoded fields with explicit wire offsets and [itch5](https://docs.rs/itch5/0.1.5/itch5/). [itchy](https://docs.rs/itchy/0.3.4/itchy/) checks the shared order and trade subset. A zero count means the tag was absent. `N/A` means the second decoder was outside scope.
 
+## Release reports
+
+The Publish crate workflow runs the synthetic checks on the exact checkout and uploads `verification.txt` as a `lunary-verification-<commit>-<attempt>` Actions artifact. The report records the version, commit, tree, toolchain, fixture digest, tests and decoder counts. Look for the final line confirming the same commit passed. Expected failures inside negative tests can appear in the test output. The historical sessions below are separate evidence.
+
+To reproduce the report locally, run `bash tools/verify.sh > /tmp/verification.txt` in a clean checkout of the same revision. Check the command's exit status. Times and toolchain details can vary. The protected release tag must match the version. After main CI, the packaging dry run and report generation pass, crate publication and CLI builds can proceed independently. Each CLI archive requires its own native tests to pass.
+
 ## Optional historical checks
 
 Obtain the permitted files from [Nasdaq's archive](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/) and keep them outside Git. Select one file and decompress it in a directory with enough space for the full day, up to 28 GB. The links below give the expected SHA-256 of the decompressed input, counts and results by tag.

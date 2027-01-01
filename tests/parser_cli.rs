@@ -62,6 +62,20 @@ fn summary_and_json_cover_all_tags_in_order() {
 }
 
 #[test]
+fn validated_json_preserves_borrowed_fields_across_buffer_refills() {
+    let args = ["--jsonl", "--string-u64"];
+    let sample = file("scan", MIXED, &args);
+    assert!(sample.status.success());
+    let input = MIXED.repeat(90); // The 64 KiB boundary splits a frame.
+    let expected = sample.stdout.repeat(90);
+    for mode in ["scan", "low-latency"] {
+        let out = file(mode, &input, &args);
+        assert!(out.status.success());
+        assert!(out.stdout == expected, "{mode} changed JSON across reads");
+    }
+}
+
+#[test]
 fn validated_pipes_report_first_error_after_valid_prefix() {
     let mut data = MIXED[..14].repeat(2);
     data[27] = b'?';
@@ -99,15 +113,14 @@ fn json_escapes_text_without_losing_bytes() {
 }
 
 #[test]
-fn mode_is_explicit_and_partial_archives_fail() {
+fn trusted_is_explicit_and_partial_archives_fail() {
     assert!(cli().arg("--help").output().unwrap().status.success());
     assert_eq!(
         cli().arg("--version").output().unwrap().stdout,
         concat!("lunary ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
     );
     for args in [
-        &["--input", "-"][..],
-        &["--mode", "trusted", "--input", "-"],
+        &["--mode", "trusted", "--input", "-"][..],
         &["--mode", "scan", "--mode", "trusted", "--input", "-"],
         &["--mode", "replay", "--input", "-"],
     ] {
@@ -231,4 +244,35 @@ fn unknown_reason_requires_opt_in_and_survives_json() {
         assert_eq!(rows[1]["reason"], "N1  ");
         assert_eq!(rows[2]["reason"], "NEW1");
     }
+}
+
+#[test]
+fn omitted_mode_matches_validated_scan_for_files_and_pipes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("day.itch");
+    for data in [MIXED, &MIXED[..MIXED.len() - 1], &MIXED[..0]] {
+        std::fs::write(&path, data).unwrap();
+        let explicit = file("scan", data, &["--jsonl"]);
+        let default = cli()
+            .arg("--input")
+            .arg(&path)
+            .arg("--jsonl")
+            .output()
+            .unwrap();
+        assert_eq!(default, explicit);
+    }
+    let mut child = cli()
+        .args(["--input", "-", "--jsonl"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut invalid = MIXED[..14].to_vec();
+    invalid[13] = b'?';
+    child.stdin.take().unwrap().write_all(&invalid).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at byte 0"));
 }

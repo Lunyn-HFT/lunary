@@ -4,11 +4,12 @@
 #[path = "wire.rs"]
 pub(super) mod wire;
 
-use lunary::{
-    LowLatency, Message, MessageRef, ParseError, Progress, StreamError, StreamResult, Validation,
-};
+use lunary::{Message, MessageRef, ParseError, Progress, StreamError, StreamResult, Validation};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
+#[path = "../read_at.rs"]
+mod read_at;
+use read_at::read_at;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -105,64 +106,37 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
     Ok(())
 }
 
-fn read_at(source: &mut impl Read, buf: &mut [u8], offset: u64) -> StreamResult<usize> {
-    loop {
-        let error = match source.read(buf) {
-            Ok(n) if n <= buf.len() => return Ok(n),
-            Ok(_) => io::Error::new(
-                io::ErrorKind::InvalidData,
-                "reader returned more bytes than requested",
-            ),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => e,
-        };
-        return Err(StreamError {
-            offset,
-            error: error.into(),
-        });
-    }
-}
-
 pub fn decode(
     source: impl Read,
-    emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    decode_with(source, Validation::Compatible, emit)
+    decode_with(source, Validation::Compatible, |m| emit(m.to_owned()))
 }
 
 pub fn decode_with(
-    mut source: impl Read,
+    source: impl Read,
     policy: Validation,
-    mut emit: impl FnMut(Message) -> lunary::Result<()>,
+    emit: impl FnMut(MessageRef<'_>) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    let mut parser = LowLatency::with_validation(policy);
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let offset = parser
-            .progress()
-            .bytes
-            .saturating_add(parser.pending_bytes() as u64);
-        let n = read_at(&mut source, &mut buffer, offset)?;
-        if n == 0 {
-            return parser.finish();
-        }
-        parser.push(&buffer[..n], |m| emit(m.to_owned()))?;
-    }
+    lunary::try_read(source, policy, emit).map_err(|e| match e {
+        lunary::TryStreamError::Stream(e) => e,
+        lunary::TryStreamError::Consumer { offset, error } => StreamError { offset, error },
+    })
 }
 
 /// Run the slice decoder with bounded memory. Only an incomplete final frame
 /// can span reads. All offsets returned to the caller are file-relative.
 pub fn scan_blocks(
     source: impl Read,
-    emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    scan_blocks_with(source, Validation::Compatible, emit)
+    scan_blocks_with(source, Validation::Compatible, |m| emit(m.to_owned()))
 }
 
 pub fn scan_blocks_with(
     mut source: impl Read,
     policy: Validation,
-    mut emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(MessageRef<'_>) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
     let mut buf = vec![0; 64 * 1024];
     let mut done = Progress::default();
@@ -179,7 +153,7 @@ pub fn scan_blocks_with(
         let end = pending + n;
         let mut callback_failed = false;
         let result = lunary::scan(&buf[..end], policy, |msg| {
-            emit(msg.to_owned()).inspect_err(|_| callback_failed = true)?;
+            emit(msg).inspect_err(|_| callback_failed = true)?;
             done.messages += 1;
             Ok(())
         });

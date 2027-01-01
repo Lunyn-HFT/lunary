@@ -70,6 +70,12 @@ fn all_decoders_are_allocation_free() {
     assert_eq!(scanned, progress);
 
     let before = ALLOCS.get();
+    // Reading a file may allocate one bounded buffer, never one per frame.
+    let read = lunary::try_read(small.as_slice(), policy, |_| Ok::<_, ()>(())).unwrap();
+    assert!(ALLOCS.get() - before <= 1);
+    assert_eq!(read, progress);
+
+    let before = ALLOCS.get();
     let mut borrowed = 0;
     lunary::trusted::scan(&small, |frame| {
         std::hint::black_box(frame.message());

@@ -4,6 +4,7 @@
 //! Choose [`Validation::Current`] to reject it on a current feed.
 //! [`Validation::AllowUnknownReasons`] preserves unlisted trading action reasons.
 //!
+//! Use [`try_read`] for a file or blocking reader through EOF.
 //! Use [`LowLatency`] for live input and synchronous callbacks over borrowed slices.
 //! Use [`scan`] for a complete slice of frames already in memory.
 //! [`LowLatency::try_push`] and [`try_scan`] preserve your callback's error type.
@@ -55,6 +56,7 @@ mod frame;
 /// Owned and borrowed records for every supported wire type.
 pub mod messages;
 pub mod moldudp64;
+mod read_at;
 mod stream;
 pub mod trusted;
 pub mod typed;
@@ -77,4 +79,6 @@ pub use messages::{
     StockDirectoryRef, StockTradingActionMessage, StockTradingActionRef, SystemEventMessage,
     SystemEventRef, ToOwnedMessage, TradeMessage, TradeRef, expected_length,
 };
-pub use stream::{LowLatency, Progress, StreamError, StreamResult, TryStreamError, scan, try_scan};
+pub use stream::{
+    LowLatency, Progress, StreamError, StreamResult, TryStreamError, scan, try_read, try_scan,
+};

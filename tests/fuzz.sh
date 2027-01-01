@@ -16,7 +16,7 @@ root=${CARGO_TARGET_DIR:-fuzz/target}
 bin="$root/$target/release"
 seeds=$(mktemp -d "$root/corpus.XXXXXXXX")
 trap 'rm -rf -- "$seeds"' EXIT
-mkdir -p "$seeds"/{small,multi,udp} fuzz/artifacts
+mkdir -p "$seeds"/{small,multi,udp,session} fuzz/artifacts
 rustc --edition 2024 tools/fixtures.rs -o "$seeds/fixtures"
 "$seeds/fixtures" fuzz "$seeds"
 common=(-artifact_prefix=fuzz/artifacts/ -timeout=30)
@@ -24,3 +24,6 @@ if [[ ${1:-smoke} == smoke ]]; then common+=(-seed=276); fi
 "$bin/parse_itch" "${common[@]}" "$small" -max_len=2048 "$seeds/small"
 "$bin/parse_itch" "${common[@]}" "$large" -max_len=262144 "$seeds/multi"
 "$bin/moldudp64" "${common[@]}" "$udp" -max_len=65535 "$seeds/udp"
+# Gap, partial repairs, restart, failed commit, retry, conflicting replay, overlap and end.
+printf '\x41\x06\x00\x06\x06\x16\x06\x0b\x22\x05\x00\x05' > "$seeds/session/recovery"
+"$bin/session" "${common[@]}" "$udp" -max_len=256 "$seeds/session"

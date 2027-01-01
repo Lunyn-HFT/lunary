@@ -11,15 +11,23 @@ clean() {
         { echo 'Use a clean, unchanged checkout for a commit-specific result.' >&2; exit 1; }
 }
 clean
-echo "Lunary $revision"
-git -C "$root" rev-parse HEAD^{tree}
+version=$(awk -F'"' '/^version = /{print $2; exit}' "$root/Cargo.toml")
+echo "Lunary $version verification"
+echo "Commit $revision"
+echo "Tree $(git -C "$root" rev-parse HEAD^{tree})"
+echo 'Nasdaq TotalView-ITCH 5.0 (September 14, 2026)'
 rustc -Vv
 cargo -V
 
 if [[ $# == 0 ]]; then
     cd "$root"
+    echo 'Synthetic inputs only. No historical archive or live feed was replayed.'
+    echo 'Field tests cover Compatible, Current and AllowUnknownReasons.'
+    echo 'Reference comparisons use Compatible. Counts below are per message type.'
+    sha256sum tests/data/mixed.itch
     cargo test --locked --release --test modes --test protocol --test moldudp64 \
-        --test agreement --test recovery -- --show-output
+        --test agreement --test recovery --test typed --test allocations --test parser_cli \
+        --test safety -- --show-output
     cargo test --locked --manifest-path tools/reference/Cargo.toml
     bash tools/reference/check.sh tests/data/mixed.itch
     bash tests/evidence.sh

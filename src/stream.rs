@@ -24,8 +24,11 @@ impl std::error::Error for StreamError {
 
 pub type StreamResult<T> = std::result::Result<T, StreamError>;
 
-/// A stream failed validation or its consumer rejected a record.
-/// Both offsets point to the first length byte of the failing frame.
+/// An error while reading, validating or delivering a frame.
+///
+/// Parser and consumer errors report the first length byte of the failing frame.
+/// A reader error from [`try_read`] reports the number of bytes received, which
+/// can fall inside a frame. Resume from the last committed frame boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TryStreamError<E> {
     Stream(StreamError),
@@ -325,4 +328,46 @@ pub fn try_scan<'a, E>(
     let mut failure = ConsumerFailure(None);
     scan(input, policy, |record| failure.capture(emit(record)))
         .map_err(|error| failure.resolve(error))
+}
+
+/// Decode uncompressed, length-prefixed frames from a blocking reader through EOF.
+///
+/// Uses one 64 KiB buffer, retries interrupted reads and calls [LowLatency::finish]
+/// on EOF. Empty input succeeds with zero records. A missing whole frame cannot
+/// be detected from framing alone. Use [LowLatency] for caller-managed chunks.
+///
+/// A reader failure reports bytes received. A parser or consumer error reports
+/// the failing frame's start. Earlier callbacks may have succeeded and the
+/// reader may be ahead. Resume from the last committed frame boundary.
+///
+/// ```
+/// use lunary::{Validation, try_read};
+/// let data = b"\0\x0cS\0\0\0\x01\0\0\0\0\0\x01O";
+/// let mut tags = Vec::new();
+/// let progress = try_read(&data[..], Validation::default(), |record| {
+///     tags.push(record.msg_type());
+///     Ok::<_, std::io::Error>(())
+/// })?;
+/// assert_eq!(tags, b"S");
+/// assert_eq!(progress.bytes, 14);
+/// # Ok::<(), lunary::TryStreamError<std::io::Error>>(())
+/// ```
+pub fn try_read<E>(
+    mut input: impl std::io::Read,
+    policy: Validation,
+    mut emit: impl FnMut(MessageRef<'_>) -> std::result::Result<(), E>,
+) -> std::result::Result<Progress, TryStreamError<E>> {
+    let mut parser = LowLatency::with_validation(policy);
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let offset = parser
+            .progress()
+            .bytes
+            .saturating_add(parser.pending_bytes() as u64);
+        let n = crate::read_at::read_at(&mut input, &mut buffer, offset)?;
+        if n == 0 {
+            return Ok(parser.finish()?);
+        }
+        parser.try_push(&buffer[..n], &mut emit)?;
+    }
 }
