@@ -13,14 +13,14 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "\
-Usage: lunary --mode <low-latency|scan|trusted> --input <FILE|->
+Usage: lunary [--mode <low-latency|scan|trusted>] --input <FILE|->
               [--validation <compatible|current|allow-unknown-reasons>] [--jsonl [--string-u64]]
 
 Read uncompressed Nasdaq TotalView-ITCH 5.0 frames with two-byte lengths.
 Use - for standard input in either validated mode.
 
   low-latency  Validate a stream and deliver each complete message immediately
-  scan         Validate a file or stream in bounded blocks
+  scan         Validate a file or stream in bounded blocks (default)
   trusted      Skip validation for a verified, unchanged local archive only.
                Invalid input may panic or produce incorrect results.
 
@@ -121,7 +121,7 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("unknown or repeated argument {arg:?}\n{USAGE}")),
         }
     }
-    let mode = mode.ok_or(USAGE)?;
+    let mode = mode.unwrap_or(Mode::Scan);
     let path = input.ok_or(USAGE)?;
     if mode == Mode::Trusted && validation.is_some() {
         return Err("trusted mode skips validation and cannot use --validation".into());
