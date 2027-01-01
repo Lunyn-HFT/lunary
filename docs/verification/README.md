@@ -21,7 +21,7 @@ For complete uncompressed frames, `bash tools/reference/check.sh sample.itch` co
 
 The Publish crate workflow runs the synthetic checks on the exact checkout and uploads `verification.txt` as a `lunary-verification-<commit>-<attempt>` Actions artifact. The report records the version, commit, tree, toolchain, fixture digest, tests and decoder counts. Look for the final line confirming the same commit passed. Expected failures inside negative tests can appear in the test output. The historical sessions below are separate evidence.
 
-To reproduce the report locally, run `bash tools/verify.sh > /tmp/verification.txt` in a clean checkout of the same revision. Check the command's exit status. Times and toolchain details can vary. The protected release tag must match the version and pass main CI, the packaging dry run, report generation and all native CLI builds before publishing.
+To reproduce the report locally, run `bash tools/verify.sh > /tmp/verification.txt` in a clean checkout of the same revision. Check the command's exit status. Times and toolchain details can vary. The protected release tag must match the version. After main CI, the packaging dry run and report generation pass, crate publication and CLI builds can proceed independently. Each CLI archive requires its own native tests to pass.
 
 ## Optional historical checks
 

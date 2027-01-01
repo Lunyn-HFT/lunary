@@ -5,7 +5,7 @@
 - New `try_read` validates a blocking reader through EOF with a single 64 KiB buffer. It preserves consumer errors and detects a partial last frame. See [the file example](examples/local_scan.rs).
 - `lunary --input FILE` and `lunary --input -` now default to validated `scan`. Scripts that relied on an omitted mode failing should specify the mode explicitly. Trusted still requires a local file and explicit selection.
 - Message validation shares the checked side, trading state and Price4 rules with typed accessors. Existing validation policies are unchanged.
-- Fuzzing covers all three policies and multi-packet recovery. The release workflow records a [verification report](docs/verification/README.md) and requires all native CLI builds to succeed before crate publication.
+- Fuzzing covers all three policies and multi-packet recovery. The release workflow records a [verification report](docs/verification/README.md) before crate publication. Each CLI archive still requires its own native tests.
 
 ## 1.1.0
 
