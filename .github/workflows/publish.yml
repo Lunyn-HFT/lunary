@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/publish.yml
       - .github/workflows/binaries.yml
+      - tools/verify.sh
       - Cargo.toml
       - Cargo.lock
   push:
@@ -44,6 +45,16 @@ jobs:
             exit 1
           fi
       - run: cargo publish --locked --dry-run --registry crates-io -p lunary
+      - name: Generate the verification report for this exact revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/verify.sh | tee "$RUNNER_TEMP/verification.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lunary-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verification.txt
+          if-no-files-found: error
 
   binaries:
     if: github.event_name == 'push'
@@ -52,8 +63,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    # Each CLI archive must pass its native tests, but a missing runner must not block the crate.
-    needs: verify
+    needs: [verify, binaries]
     environment: release
     runs-on: ubuntu-24.04
     permissions:
