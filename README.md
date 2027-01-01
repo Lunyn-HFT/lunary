@@ -2,36 +2,40 @@
 
 Lunary is a safe Rust parser for all 23 Nasdaq TotalView-ITCH 5.0 message types. It requires Rust 1.93 or newer and has no runtime dependencies by default.
 
-- **LowLatency** validates incoming bytes and delivers each message as soon as it is complete.
-- **`scan`** validates a complete slice in order. Records borrow directly from the input.
-- **[Trusted](docs/trusted.md)** skips validation for previously verified archives. Malformed input can panic or produce incorrect results.
+Read uncompressed ITCH 5.0 frames with two-byte, big-endian lengths. Lunary validates each frame and stops at the first error. It can detect a partial final frame. Detecting a missing whole frame requires additional evidence, such as a trusted archive digest or transport sequence numbers.
 
 ## Quickstart
 
-Add the Rust library with `cargo add lunary`. The [API guide](https://docs.rs/lunary/) shows how to decode a stream in chunks.
-
-Run the [Lunary CLI](https://github.com/Lunyn-HFT/lunary/releases/latest) on an uncompressed file. Choose `low-latency`, `scan` or `trusted`.
+Download the [CLI](https://github.com/Lunyn-HFT/lunary/releases/latest) or install it with `cargo install lunary --locked --bin lunary`.
 
 ```sh
-lunary --mode scan --input day.itch
-lunary --mode low-latency --input - --jsonl < day.itch
+lunary --input day.itch
+lunary --input - --jsonl --string-u64 < day.itch
 ```
 
-The default output shows message count, bytes and elapsed time. `--jsonl` writes one record per line, preserving wire units and text padding. Only the validated modes accept standard input. See [delivery and recovery](docs/delivery.md) for handling errors.
+The default `scan` mode uses bounded memory and prints message count, bytes and elapsed time. JSON Lines preserves wire units and padding. `--string-u64` quotes eight-byte integers to avoid precision loss. Check the exit status before using the output. A failed run may have written a valid prefix.
 
-From a source checkout, run [`local_scan`](examples/local_scan.rs) to count `AddOrder` messages (type `A`) and sum their shares in the bundled sample.
+## Rust library
+
+Run `cargo add lunary`. For a file or blocking reader, [`try_read`](https://docs.rs/lunary/latest/lunary/fn.try_read.html) handles buffering, retries interrupted reads and checks the final frame at EOF. It preserves callback errors. The [file example](examples/local_scan.rs) counts Add Orders and sums their shares. Run it from a checkout with the bundled sample.
 
 ```sh
 cargo run --example local_scan -- tests/data/mixed.itch
 ```
 
-The example streams the file with `LowLatency`. Append `--preload` to read it into memory and use `scan`. For large files, add `--release` before `--example`.
+| Input | Entry point |
+|---|---|
+| File or blocking reader | `try_read` |
+| Complete framed slice | `scan` or `try_scan` |
+| Chunks supplied by your application | `LowLatency::try_push` and `finish()` at EOF |
+| One MoldUDP64 datagram | `moldudp64::Session::try_accept_with` |
+| Single unframed body | `MessageRef::decode` |
 
-For new consumers, pass `Side`, `TradingState` and `Price4` to functions that need those values. This lets Rust catch a price passed as a share count or a trading state passed as an order side. The original fields remain available. Run [`typed_orders`](examples/typed_orders.rs) from this checkout to see `side()?`, `state()?` and `price4()?` on the bundled sample.
+Use [typed accessors](examples/typed_orders.rs) to distinguish sides, trading states and prices. See [delivery and recovery](docs/delivery.md) for validation policies, callback failures and checkpoints. [Trusted](docs/trusted.md) is an explicit optimization for verified, unchanged archives. It skips validation and can panic or silently misread invalid input.
 
-```sh
-cargo run --example typed_orders
-```
+## Verification
+
+From a clean checkout, run `bash tools/verify.sh` to compare all 23 types against independent byte offsets and reference decoders using synthetic data. The [verification guide](docs/verification/README.md) explains release reports, historical coverage and packet captures.
 
 ## Throughput
 
