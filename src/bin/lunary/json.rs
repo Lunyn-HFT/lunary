@@ -1,6 +1,6 @@
 //! Render both representations from the same wire schema. Keep padding and
 //! numeric wire units intact. A code byte maps to the same Unicode scalar.
-use lunary::{Message, trusted};
+use lunary::{MessageRef, trusted};
 use std::io::{self, Write};
 
 fn string(out: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
@@ -58,9 +58,9 @@ macro_rules! layouts {
     ($($tag:literal, $len:literal, $variant:ident, $owned:ident, $view:ident {
         $($name:ident: $kind:ident $(($n:literal))?),+ $(,)?
     })+) => {
-        pub fn owned(out: &mut dyn Write, message: Message, string_u64: bool) -> io::Result<()> {
+        pub fn validated(out: &mut dyn Write, message: MessageRef<'_>, string_u64: bool) -> io::Result<()> {
             match message {
-                $(Message::$variant(m) => record!(out, string_u64, $tag,
+                $(MessageRef::$variant(m) => record!(out, string_u64, $tag,
                     m.stock_locate, m.tracking_number, m.timestamp, $($name: $kind = m.$name),+),)+
             }
         }

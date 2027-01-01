@@ -108,17 +108,17 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
 
 pub fn decode(
     source: impl Read,
-    emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    decode_with(source, Validation::Compatible, emit)
+    decode_with(source, Validation::Compatible, |m| emit(m.to_owned()))
 }
 
 pub fn decode_with(
     source: impl Read,
     policy: Validation,
-    mut emit: impl FnMut(Message) -> lunary::Result<()>,
+    emit: impl FnMut(MessageRef<'_>) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    lunary::try_read(source, policy, |m| emit(m.to_owned())).map_err(|e| match e {
+    lunary::try_read(source, policy, emit).map_err(|e| match e {
         lunary::TryStreamError::Stream(e) => e,
         lunary::TryStreamError::Consumer { offset, error } => StreamError { offset, error },
     })
@@ -128,15 +128,15 @@ pub fn decode_with(
 /// can span reads. All offsets returned to the caller are file-relative.
 pub fn scan_blocks(
     source: impl Read,
-    emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    scan_blocks_with(source, Validation::Compatible, emit)
+    scan_blocks_with(source, Validation::Compatible, |m| emit(m.to_owned()))
 }
 
 pub fn scan_blocks_with(
     mut source: impl Read,
     policy: Validation,
-    mut emit: impl FnMut(Message) -> lunary::Result<()>,
+    mut emit: impl FnMut(MessageRef<'_>) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
     let mut buf = vec![0; 64 * 1024];
     let mut done = Progress::default();
@@ -153,7 +153,7 @@ pub fn scan_blocks_with(
         let end = pending + n;
         let mut callback_failed = false;
         let result = lunary::scan(&buf[..end], policy, |msg| {
-            emit(msg.to_owned()).inspect_err(|_| callback_failed = true)?;
+            emit(msg).inspect_err(|_| callback_failed = true)?;
             done.messages += 1;
             Ok(())
         });

@@ -7,7 +7,7 @@ mod allocator;
 mod driver;
 mod json;
 
-use lunary::{Message, Progress, Validation, is_known_trading_reason};
+use lunary::{MessageRef, Progress, Validation, is_known_trading_reason};
 use std::io::{self, BufWriter, Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -51,20 +51,20 @@ fn parse(
     string_u64: bool,
 ) -> Result<Progress, String> {
     let mut warn = policy == Validation::AllowUnknownReasons;
-    let emit = |message: Message| {
+    let emit = |message: MessageRef<'_>| {
         if warn
-            && let Message::StockTradingAction(action) = &message
-            && !is_known_trading_reason(&action.reason)
+            && let MessageRef::StockTradingAction(action) = message
+            && !is_known_trading_reason(action.reason)
         {
             let _ = writeln!(
                 io::stderr(),
                 "Warning: first unlisted trading action reason {:?}",
-                String::from_utf8_lossy(&action.reason)
+                String::from_utf8_lossy(action.reason)
             );
             warn = false;
         }
         if let Some(writer) = output.as_deref_mut() {
-            json::owned(writer, message, string_u64)?;
+            json::validated(writer, message, string_u64)?;
         }
         Ok(())
     };
