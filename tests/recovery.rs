@@ -336,3 +336,48 @@ fn custom_errors_keep_the_failed_frame_offset_and_stop_delivery() {
         ))
     );
 }
+
+#[test]
+fn finite_reader_checks_eof_and_preserves_the_valid_prefix() {
+    for cut in 0..=DATA.len() {
+        let prefix = &DATA[..cut];
+        let mut expected = Vec::new();
+        let result = lunary::try_scan(prefix, Validation::Compatible, |m| {
+            expected.push(m.to_owned());
+            Ok::<_, ()>(())
+        });
+        let mut actual = Vec::new();
+        let read = lunary::try_read(prefix, Validation::Compatible, |m| {
+            actual.push(m.to_owned());
+            Ok::<_, ()>(())
+        });
+        assert_eq!((actual, read), (expected, result), "EOF at {cut}");
+    }
+}
+
+#[test]
+fn finite_reader_preserves_policy_and_consumer_failure_across_reads() {
+    use lunary::{TryStreamError, try_read};
+    let input = DATA[..14].repeat(4682);
+    let offset = 4681 * 14; // next frame spans the 64 KiB boundary
+    let mut count = 0;
+    let error = try_read(input.as_slice(), Validation::Current, |_| {
+        count += 1;
+        if count == 4682 { Err("sink") } else { Ok(()) }
+    });
+    assert_eq!(
+        error,
+        Err(TryStreamError::Consumer {
+            offset,
+            error: "sink"
+        })
+    );
+
+    let legacy = b"\0\x1aL\0\x01\0\0\0\0\0\0\0\0NSDQABCD    YNE";
+    let read = |policy| try_read(legacy[..1].chain(&legacy[1..]), policy, |_| Ok::<_, ()>(()));
+    assert_eq!(read(Validation::Compatible).unwrap().messages, 1);
+    assert!(
+        matches!(read(Validation::Current), Err(TryStreamError::Stream(e))
+        if e.offset == 0 && matches!(e.error, ParseError::InvalidField {field: "market participant state"}))
+    );
+}

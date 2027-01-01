@@ -4,11 +4,12 @@
 #[path = "wire.rs"]
 pub(super) mod wire;
 
-use lunary::{
-    LowLatency, Message, MessageRef, ParseError, Progress, StreamError, StreamResult, Validation,
-};
+use lunary::{Message, MessageRef, ParseError, Progress, StreamError, StreamResult, Validation};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
+#[path = "../read_at.rs"]
+mod read_at;
+use read_at::read_at;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -105,24 +106,6 @@ pub fn compare_next(mut expected: impl Read, actual: Message) -> lunary::Result<
     Ok(())
 }
 
-fn read_at(source: &mut impl Read, buf: &mut [u8], offset: u64) -> StreamResult<usize> {
-    loop {
-        let error = match source.read(buf) {
-            Ok(n) if n <= buf.len() => return Ok(n),
-            Ok(_) => io::Error::new(
-                io::ErrorKind::InvalidData,
-                "reader returned more bytes than requested",
-            ),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => e,
-        };
-        return Err(StreamError {
-            offset,
-            error: error.into(),
-        });
-    }
-}
-
 pub fn decode(
     source: impl Read,
     emit: impl FnMut(Message) -> lunary::Result<()>,
@@ -131,23 +114,14 @@ pub fn decode(
 }
 
 pub fn decode_with(
-    mut source: impl Read,
+    source: impl Read,
     policy: Validation,
     mut emit: impl FnMut(Message) -> lunary::Result<()>,
 ) -> StreamResult<Progress> {
-    let mut parser = LowLatency::with_validation(policy);
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let offset = parser
-            .progress()
-            .bytes
-            .saturating_add(parser.pending_bytes() as u64);
-        let n = read_at(&mut source, &mut buffer, offset)?;
-        if n == 0 {
-            return parser.finish();
-        }
-        parser.push(&buffer[..n], |m| emit(m.to_owned()))?;
-    }
+    lunary::try_read(source, policy, |m| emit(m.to_owned())).map_err(|e| match e {
+        lunary::TryStreamError::Stream(e) => e,
+        lunary::TryStreamError::Consumer { offset, error } => StreamError { offset, error },
+    })
 }
 
 /// Run the slice decoder with bounded memory. Only an incomplete final frame
