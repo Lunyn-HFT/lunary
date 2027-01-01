@@ -1,6 +1,6 @@
 [package]
 name = "lunary"
-version = "1.1.0"
+version = "1.2.0"
 rust-version = "1.93"
 authors = ["Lunyn <contact@lunyn.com>"]
 edition = "2024"
